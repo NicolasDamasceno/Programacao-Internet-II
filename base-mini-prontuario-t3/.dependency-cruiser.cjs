@@ -44,6 +44,17 @@ module.exports = {
       from: { path: "^src/services" },
       to: { path: "^src/(controllers|routes|middlewares)|^node_modules/(express|multer)" },
     },
+    {
+      // ARQ-6: a regra nasce DEPOIS da camada — com os repositories
+      // existindo, ela passa no primeiro dia e grita na primeira recaída.
+      name: "so-repositories-importam-o-driver",
+      comment:
+        "Acesso a dados mora em src/repositories. Qualquer outra camada que importe a conexão (src/database), o driver (better-sqlite3) ou o Prisma Client pulou o port e acoplou-se ao motor de persistência.",
+      severity: "error",
+      // src/database.ts é a própria conexão: ele PRECISA importar o driver.
+      from: { path: "^src/(?!repositories)", pathNot: "^src/database\\.ts$" },
+      to: { path: "^src/database|^node_modules/(better-sqlite3|@prisma|\\.prisma)" },
+    },
   ],
   options: {
     doNotFollow: { path: "node_modules" },

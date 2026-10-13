@@ -13,7 +13,7 @@ Regra de promoção: violou 1× → reescreva a entrada mais clara;
 ## A1 — Direção de dependência
 - **Invariante:** dependências apontam para dentro. Rotas → controllers → services → repositories. Services não conhecem a web (express); só repositories conhecem o driver do banco.
 - **Caminho seguro:** precisa de algo de outra camada? Receba pela interface (port), nunca importando a implementação de fora para dentro.
-- **Enforcement:** `npm run arch` (dependency-cruiser) — **camada 2 (teste)**, rodando dentro do `gate.sh`. *Estado atual: VERMELHO de propósito — 2 violações plantadas; a trilha ARQ zera.*
+- **Enforcement:** `npm run arch` (dependency-cruiser) — **camada 2 (teste)**, rodando dentro do `gate.sh`. *Estado atual: VERDE — a trilha ARQ zerou as 2 violações plantadas (ARQ-4/5) e o ARQ-6 acrescentou a regra `so-repositories-importam-o-driver`.*
 
 ## N1 — CNS único
 - **Invariante:** dois pacientes jamais compartilham `national_id`. Tentativa de duplicar responde `409`, nunca `500`.

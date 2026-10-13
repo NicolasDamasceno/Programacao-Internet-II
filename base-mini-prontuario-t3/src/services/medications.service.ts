@@ -1,53 +1,33 @@
 /**
  * Service de MedicationRequest (a prescrição de um atendimento).
  *
- * TODO ARQ-3 — extrair `repositories/medications.repository.ts`
- * (interface + adapter SQLite), como nos ARQ-1 e ARQ-2.
+ * ARQ-3 (feito): o SQL foi extraído para
+ * `repositories/medications.repository.ts`; este service conhece
+ * apenas o PORT `MedicationsRepository`.
+ *
+ * ARQ-4 (feito): o service recebe o `encounterId` já como número,
+ * não o `Request`. Ler `params` é tradução HTTP -> domínio,
+ * trabalho do controller; o domínio não sabe que a web existe.
  */
-import type { Request } from "express";
-import { db } from "../database";
 import { getEncounterById } from "./encounters.service";
+import { medicationsRepository } from "../repositories/medications.repository";
 import type { CreateMedicationInput } from "../validation/medications.schemas";
 
-type MedicationRow = {
-  id: number;
-  encounter_id: number;
-  medication: string;
-  dosage: string;
-};
+export async function listMedicationsByEncounter(encounterId: number) {
+  await getEncounterById(encounterId); // 404 se o atendimento não existe
 
-function toMedicationJson(row: MedicationRow) {
-  return {
-    id: row.id,
-    encounterId: row.encounter_id,
-    medication: row.medication,
-    dosage: row.dosage,
-  };
+  return medicationsRepository.findByEncounterId(encounterId);
 }
 
-const SELECT = "SELECT id, encounter_id, medication, dosage FROM medication_requests";
+export async function createMedication(encounterId: number, input: CreateMedicationInput) {
+  await getEncounterById(encounterId);
 
-export function listMedicationsByEncounter(request: Request) {
-  const encounterId = Number(request.params.encounterId);
-  getEncounterById(encounterId); // 404 se o atendimento não existe
-
-  const rows = db
-    .prepare(`${SELECT} WHERE encounter_id = ? ORDER BY id`)
-    .all(encounterId) as MedicationRow[];
-
-  return rows.map(toMedicationJson);
-}
-
-export function createMedication(encounterId: number, input: CreateMedicationInput) {
-  getEncounterById(encounterId);
-
-  const result = db
-    .prepare(
-      `INSERT INTO medication_requests (encounter_id, medication, dosage)
-       VALUES (?, ?, ?)`,
-    )
-    .run(encounterId, input.medication, input.dosage);
-
-  const row = db.prepare(`${SELECT} WHERE id = ?`).get(result.lastInsertRowid) as MedicationRow;
-  return toMedicationJson(row);
+  const id = await medicationsRepository.create(encounterId, input);
+  const created = await medicationsRepository.findById(id);
+  if (!created) {
+    // Acabamos de inserir: se não voltou, a falha é do servidor (500),
+    // não do cliente — por isso um Error comum, e não um HttpError.
+    throw new Error(`Prescrição ${id} recém-criada não encontrada.`);
+  }
+  return created;
 }

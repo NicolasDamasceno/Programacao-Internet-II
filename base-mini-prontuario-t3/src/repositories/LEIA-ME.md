@@ -1,22 +1,26 @@
-# repositories/ — a pasta que a trilha ARQ vai povoar
+# repositories/ — a camada que a trilha ARQ povoou
 
-Hoje ela está vazia de propósito. O SQL mora nos services — e é
-exatamente essa mistura ("decidir" + "buscar") que a trilha ARQ
-desfaz.
+Antes da trilha ARQ esta pasta estava vazia, e o SQL morava nos
+services, misturando "decidir" com "buscar". A trilha desfez essa
+mistura.
 
-Cada recurso ganhará um arquivo aqui com **duas coisas**:
+Cada recurso tem um arquivo aqui com **duas coisas**:
 
 1. A **interface** (o *port*): `PatientsRepository`,
    `EncountersRepository`, `MedicationsRepository` — o contrato
-   que o service enxerga.
+   que o service enxerga. É assíncrona (Promise) para servir tanto
+   ao better-sqlite3 quanto ao Prisma.
 2. A **implementação SQLite** (o *adapter*):
    `SqlitePatientsRepository` etc. — o único lugar do sistema que
-   pode importar `src/database`.
+   pode importar `src/database`. A tradução snake_case -> camelCase
+   mora aqui, junto com o SQL.
+
+Cada arquivo termina exportando a instância usada pelo sistema
+(`patientsRepository` etc.), tipada pelo port.
 
 Na trilha ORM, cada adapter ganha um irmão gêmeo em Prisma — e a
 prova de que a arquitetura funcionou é o service **não perceber a
-troca**.
+troca** (muda só a linha da instância).
 
-Quando esta pasta existir, feche a trilha com o TODO ARQ-6:
-a checagem de arquitetura (`.dependency-cruiser.cjs`) ganha a
-regra que torna esta fronteira permanente.
+A fronteira é permanente: o ARQ-6 acrescentou ao
+`.dependency-cruiser.cjs` a regra `so-repositories-importam-o-driver`.
