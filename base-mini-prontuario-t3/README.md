@@ -14,13 +14,18 @@ prescrições (MedicationRequest). O Tópico 3 o transforma três vezes:
 | **ORM** | better-sqlite3 sai, Prisma entra — atrás da mesma interface | A interface dos repositories e o comportamento |
 | **AUTH** | Identidade (argon2 + JWT), papéis e a matriz de permissões | Tudo que já passava continua passando — e os ataques passam a falhar |
 
-## Suba em 3 comandos
+## Suba em 4 comandos
 
 ```bash
 npm install
-npm run db:reset     # cria database/prontuario.db com dados de teste
+cp .env.example .env # DATABASE_URL (Prisma) e JWT_SECRET — o .env nunca é commitado
+npm run db:reset     # cria database/prontuario.db pelas migrations do Prisma + seed
 npm run dev          # http://localhost:3000
 ```
+
+Desde a trilha ORM o banco é criado por `prisma migrate reset` (migrations
+em `prisma/migrations/`), e o `db:reset` também gera o Prisma Client. Sem
+o `.env`, nada sobe: o Prisma não acha o `DATABASE_URL`.
 
 A interface completa está em `http://localhost:3000` (ela é **fora do
 escopo** de todas as tarefas — mas leia o código dela: é a revisão viva
@@ -54,7 +59,7 @@ mini-prontuario-t3/
 ├── .dependency-cruiser.cjs  ← as regras de camada, executáveis
 ├── requests.http            ← testes manuais (inclui os ATAQUES da trilha AUTH)
 ├── database/                ← schema.sql + seed.sql (vira histórico na trilha ORM)
-├── prisma/                  ← LEIA-ME da trilha ORM (o schema é tarefa sua)
+├── prisma/                  ← schema.prisma + migrations/ (trilha ORM; ver LEIA-ME)
 ├── docs/
 │   ├── code_review.md       ← roteiro da revisão adversarial
 │   └── adr/0000-template.md ← modelo de ADR (nível 3 da atividade)
@@ -63,9 +68,9 @@ mini-prontuario-t3/
 │   ├── routes/              ← só roteiam        ┐
 │   ├── controllers/         ← só traduzem HTTP  │ A Regra da
 │   ├── services/            ← decidem           │ Dependência
-│   ├── repositories/        ← (trilha ARQ)      ┘ aponta p/ dentro
+│   ├── repositories/        ← ports + adapters  ┘ aponta p/ dentro
 │   ├── errors/ · middlewares/ · validation/
-│   └── database.ts          ← better-sqlite3 (aposentado na trilha ORM)
+│   └── database.ts          ← Prisma Client (só repositories o importam)
 ├── tests/
 │   ├── api.smoke.test.ts    ← a definição executável de "sem quebrar"
 │   └── auth.attacks.test.ts ← dormem até a trilha AUTH nascer
@@ -128,6 +133,8 @@ e para qualquer agente que trabalhe aqui (está no `AGENTS.md`).
 | Sintoma | Causa provável |
 |---|---|
 | `npm run test` falha em tudo | Esqueceu `npm run db:reset` antes |
+| `Missing required environment variable: DATABASE_URL` / 500 em tudo | Falta o `.env` — `cp .env.example .env` e rode `npm run db:reset` |
+| `tsc`: `has no exported member 'Patient'` (de `@prisma/client`) | Client não gerado — rode `npm run db:reset` (ou `npx prisma generate`) |
 | Upload responde 500 em vez de 413 | O tradutor do `LIMIT_FILE_SIZE` no errorHandler foi tocado |
 | `mergeParams` — `req.params.id` undefined | Router aninhado sem `{ mergeParams: true }` |
 | `arch` verde "do nada" | Alguém editou `.dependency-cruiser.cjs` — isso reprova a entrega (AGENTS.md § Do-not) |

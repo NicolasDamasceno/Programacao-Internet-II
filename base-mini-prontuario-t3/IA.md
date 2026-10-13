@@ -426,3 +426,473 @@ Um registro por tarefa relevante. Evidência é saída de terminal colada, não 
   11	0	base-mini-prontuario-t3/.dependency-cruiser.cjs
   ```
 - **O que EU decidi:** a triagem acima. Concordei com as recomendações apresentadas e assumo os vereditos, em especial a recusa do R2 (composition root), que mantém a decisão de injeção tomada no ARQ-1, e o adiamento do R1 para a ORM.
+
+---
+
+## Tarefa: ORM-1 e ORM-2 — o Prisma conhece o banco · Trilha: ORM · Rota: agente
+- **Ferramenta/modelo:** Claude Code (extensão VS Code) · Claude Opus 5.5, em Plan Mode
+- **Tarefa (agente: 4 campos):**
+  ```
+  ## Goal
+  ORM-1: inicializar o Prisma (SQLite) e introspectar o banco existente.
+  ORM-2: renomear models/campos para camelCase com @map/@@map, sem alterar o banco.
+
+  ## Context
+  @prisma/LEIA-ME.md @.env.example @database/schema.sql (o esquema real)
+  @.dependency-cruiser.cjs (regra so-repositories-importam-o-driver vigia @prisma)
+
+  ## Constraints
+  Nenhuma mudança em src/, tests/, public/, gate.sh, régua. Nenhuma mudança no
+  banco (só leitura/introspecção — migrations são ORM-5). Client no caminho padrão
+  @prisma/client (sem `output` customizado). .env nunca versionado.
+  Sem libs novas (prisma/@prisma/client já instalados, 6.19.3).
+
+  ## Done when
+  npx prisma validate: ok;
+  npx prisma migrate diff --from-schema-datasource prisma/schema.prisma
+    --to-schema-datamodel prisma/schema.prisma --exit-code → exit 0
+    (o schema renomeado descreve EXATAMENTE o banco: @map não mudou nada físico);
+  npx prisma generate: ok;
+  git check-ignore .env → ignorado; npm run gate: GATE VERDE.
+  ```
+- **Plano editado?** O plano previu 3 armadilhas antes de rodar qualquer comando. Duas se confirmaram, e a execução encontrou mais coisas que o slide e o `prisma/LEIA-ME.md` não previam (Prisma 6.19):
+  1. **O `DATABASE_URL` do `.env.example` (e do slide) estava errado.** O `file:` relativo é resolvido a partir de `prisma/`, não da raiz. Provado num schema temporário no scratchpad, com `db pull --print`, sem tocar o projeto:
+     ```
+     ################ url = file:./database/prontuario.db
+     Error:
+     P1003 The introspected database does not exist:
+     ################ url = file:../database/prontuario.db
+     model encounters {
+     model medication_requests {
+     model patients {
+     ```
+     O `.env.example` foi corrigido para `file:../database/prontuario.db`, com um comentário explicando o porquê.
+  2. **O `prisma init` se recusou a rodar:**
+     ```
+      ERROR  A folder called prisma already exists in your project.
+     ```
+     A pasta `prisma/` já existia (com o `LEIA-ME.md` do professor). Ela foi afastada temporariamente, o init rodou e o LEIA-ME voltou intacto.
+  3. **O init gerou o generator novo `prisma-client` com `output = "../src/generated/prisma"`** e acrescentou `/src/generated/prisma` ao `.gitignore`. **Recusei os dois:** com o client dentro de `src/`, (a) o dependency-cruiser passaria a analisar código gerado, que fica fora de `repositories/` e importa `@prisma/client/runtime`; (b) um service poderia importar `../generated/prisma` e a regra do ARQ-6 **não pegaria** (o `to` dela vigia `node_modules/@prisma`). Voltei para o `prisma-client-js` clássico, sem `output` (client em `@prisma/client`, como no slide), e o `.gitignore` voltou ao original (sem diff).
+  4. **O init criou o `prisma.config.ts`** (com `import "dotenv/config"`): **mantido**. O `dotenv` está no escopo permitido e já instalado; o `tsconfig` não inclui a raiz; ele já aponta as migrations para `prisma/migrations` (ORM-5). Efeito colateral documentado pelo próprio Prisma: `Prisma config detected, skipping environment variable loading.` Quem carrega o `.env` para a CLI agora é o `dotenv` do config.
+  5. Também apaguei uma cópia do `.env` que eu tinha deixado por engano em `/tmp` durante o passo do init (OP-2: segredo não fica espalhado).
+- **Schema cru do `db pull` (antes do ORM-2):**
+  ```prisma
+  generator client {
+    provider = "prisma-client-js"
+  }
+  
+  datasource db {
+    provider = "sqlite"
+    url      = env("DATABASE_URL")
+  }
+  
+  model encounters {
+    id                  Int                   @id @default(autoincrement())
+    patient_id          Int
+    started_at          String
+    chief_complaint     String
+    notes               String?
+    patients            patients              @relation(fields: [patient_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+    medication_requests medication_requests[]
+  
+    @@index([patient_id], map: "idx_encounters_patient")
+  }
+  
+  model medication_requests {
+    id           Int        @id @default(autoincrement())
+    encounter_id Int
+    medication   String
+    dosage       String
+    encounters   encounters @relation(fields: [encounter_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  
+    @@index([encounter_id], map: "idx_medreq_encounter")
+  }
+  
+  model patients {
+    id          Int          @id @default(autoincrement())
+    name        String
+    birth_date  String
+    national_id String       @unique(map: "sqlite_autoindex_patients_1")
+    photo_url   String?
+    active      Int          @default(1)
+    encounters  encounters[]
+  }
+  ```
+- **ORM-2 (depois):** `Patient`/`Encounter`/`MedicationRequest` com `@@map`. Campos em camelCase com `@map` (`birthDate`, `nationalId`, `photoUrl`, `patientId`, `startedAt`, `chiefComplaint`, `encounterId`). Relações `patient`, `encounters`, `encounter`, `medicationRequests`. Os nomes físicos dos índices foram mantidos (`idx_encounters_patient`, `idx_medreq_encounter`, `sqlite_autoindex_patients_1`). `active` continua `Int`: a tradução 0/1 → boolean é do adapter (ORM-3).
+- **Evidência de pronto:**
+  ```
+  $ npx prisma validate
+  The schema at prisma\schema.prisma is valid 🚀
+  exit=0
+  $ npx prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code
+  No difference detected.
+  exit=0
+  $ npx prisma generate
+  ✔ Generated Prisma Client (v6.19.3) to .\node_modules\@prisma\client in 138ms
+  exit=0
+  ```
+  Prova negativa (o diff sabe falhar): numa cópia do schema **sem** o `@map("birth_date")`:
+  ```
+  $ migrate diff (banco real -> schema SEM o @map de birthDate)
+  [*] Redefined table `patients`
+  exit=2
+  ```
+  Sem o `@map`, a próxima migration **recriaria a tabela de pacientes**. O `@map` não é cosmético.
+  ```
+  $ npm run gate   (cores removidas; filtrado)
+  ✔ tipos ok
+  ✔ no dependency violations found (31 modules, 60 dependencies cruised)
+  ✔ regras de dependência respeitadas
+  # tests 17
+  # pass 10
+  # fail 0
+  # skipped 7
+  ✔ testes verdes
+  ⚠ gitleaks não instalado — checagem pulada (instale: https://github.com/gitleaks/gitleaks)
+  GATE VERDE ✔ — pronto para PR (cole ESTA saída como evidência)
+  EXIT=0
+
+  $ git status --short --untracked-files=all .
+   M .env.example
+  ?? prisma.config.ts
+  ?? prisma/schema.prisma
+  $ git check-ignore .env
+  .env
+  ```
+- **Revisão adversarial:** prevista ao fim da trilha ORM.
+- **O que EU decidi:**
+  - Recusar o `output` em `src/generated` que o `prisma init` propôs, porque ele abriria um buraco na régua do ARQ-6.
+  - Manter o `prisma.config.ts`.
+  - Corrigir o `.env.example` em vez de só contornar no meu `.env`, para que o próximo dev não caia no P1003.
+
+---
+
+## Tarefa: ORM-3 e ORM-4 — adapters Prisma atrás dos mesmos ports · Trilha: ORM · Rota: agente
+- **Ferramenta/modelo:** Claude Code (extensão VS Code) · Claude Opus 5.5, em Plan Mode
+- **Tarefa (agente: 4 campos):**
+  ```
+  ## Goal
+  Substituir os adapters SQLite pelos adapters Prisma (PrismaPatientsRepository,
+  PrismaEncountersRepository, PrismaMedicationsRepository), implementando EXATAMENTE
+  os mesmos ports e o mesmo comportamento observável.
+
+  ## Context
+  @src/repositories/*.repository.ts (ports + adapters atuais) @prisma/schema.prisma
+  @AGENTS.md @.dependency-cruiser.cjs (regra so-repositories-importam-o-driver)
+
+  ## Constraints
+  NÃO alterar: interfaces dos ports, services, controllers, rotas, tests/, public/,
+  gate.sh, régua. Sem $queryRaw. Sem libs novas. Uma única instância de
+  PrismaClient, dentro de src/repositories/. A tradução active 0/1 -> boolean é do
+  adapter. Ids inválidos (NaN, não inteiro, fora do Int32) = "não encontrado"
+  (404, como hoje), nunca 500. R1 fica fora (tarefa própria).
+
+  ## Done when
+  npm run gate: GATE VERDE (10 pass, 0 fail, 7 skip; 0 violações);
+  git diff --stat e98e650 -- src/services src/controllers src/routes tests → vazio;
+  nenhum `from "../database"` em src/repositories;
+  respostas de borda (ids abc / 1.5 / 99999999999 / 0x1 em patients, encounters,
+  medications) idênticas às da versão SQLite (capturadas ANTES da troca).
+  ```
+- **Plano editado?** Decisões tomadas no Plan Mode:
+  1. **Substituir** os adapters SQLite no mesmo arquivo (a versão better-sqlite3 fica no histórico, commit `e98e650`), em vez de manter os dois. Assim não sobra código morto nem uma segunda conexão aberta no banco.
+  2. **O R1 da revisão (corrida do CNS → 500) virou tarefa separada.** Ele muda o contrato do port e toca o service, e misturá-lo aqui apagaria a prova de que "o service não percebeu a troca".
+  3. **Armadilha encontrada no planejamento:** o Prisma valida/coage o tipo `Int`, e o better-sqlite3 não. Criei o `toIntId()` em `src/repositories/prisma.ts` para que id inválido signifique "não existe", na fronteira, sem o service saber.
+  4. `import "dotenv/config"` na 1ª linha de `src/app.ts`, porque o PrismaClient precisa do `DATABASE_URL` em runtime e os testes importam o `app`, não o `server`.
+  5. Os adapters de Encounter e Medication usam `select` explícito, e o de Patient monta o objeto campo a campo. O motivo é anti-vazamento: o `professionalId` do AUTH-8 não pode aparecer na API por acidente.
+- **O plano errou em parte, e o teste mostrou:** o plano dizia que `1.5` e `99999999999` virariam erro de validação (500). Chamando o Prisma direto, **sem** o guard:
+  ```
+  NaN          -> PrismaClientValidationError
+  1.5          -> ok: achou
+  99999999999  -> ok: null
+  1            -> ok: achou
+  ```
+  Só o `NaN` lança erro. O `99999999999` passa. E o **`1.5` é truncado em silêncio e devolve o paciente 1**: sem o guard, `GET /api/patients/1.5` mostraria **outro paciente** com 200, em vez de 404. Num prontuário, isso é pior que um 500. O `toIntId` cobre os três casos.
+- **Evidência de pronto:**
+  Respostas de borda, capturadas com o adapter SQLite **antes** da troca e de novo com o Prisma **depois** (script no scratchpad, app real em porta efêmera, só requisições sem escrita):
+  ```
+  $ diff borda-sqlite.txt borda-prisma.txt
+  (IDÊNTICO — 14 respostas)
+  ```
+  Trecho da captura (linhas cortadas em 150 colunas):
+  ```
+  GET /api/patients/abc -> 404 {"error":{"message":"Paciente não encontrado.","statusCode":404,"details":null}}
+  GET /api/patients/1.5 -> 404 {"error":{"message":"Paciente não encontrado.","statusCode":404,"details":null}}
+  GET /api/patients/99999999999 -> 404 {"error":{"message":"Paciente não encontrado.","statusCode":404,"details":null}}
+  GET /api/patients/0x1 -> 200 {"id":1,"name":"Ana Beatriz Nogueira","birthDate":"1991-03-14","nationalId":"700012345678901","photoUrl":null,"active":tr
+  GET /api/patients/999999 -> 404 {"error":{"message":"Paciente não encontrado.","statusCode":404,"details":null}}
+  GET /api/patients/1 -> 200 {"id":1,"name":"Ana Beatriz Nogueira","birthDate":"1991-03-14","nationalId":"700012345678901","photoUrl":null,"active":true
+  GET /api/patients/abc/encounters -> 404 {"error":{"message":"Paciente não encontrado.","statusCode":404,"details":null}}
+  GET /api/patients/0x1/encounters -> 200 [{"id":6,"patientId":1,"startedAt":"2026-09-01T10:00","chiefComplaint":"Teste automatizado","notes":null},{"id
+  GET /api/patients/1/encounters -> 200 [{"id":6,"patientId":1,"startedAt":"2026-09-01T10:00","chiefComplaint":"Teste automatizado","notes":null},{"id":
+  GET /api/encounters/abc/medications -> 404 {"error":{"message":"Atendimento não encontrado.","statusCode":404,"details":null}}
+  GET /api/encounters/1.5/medications -> 404 {"error":{"message":"Atendimento não encontrado.","statusCode":404,"details":null}}
+  GET /api/encounters/1/medications -> 200 [{"id":1,"encounterId":1,"medication":"Dipirona 500mg","dosage":"1 comprimido de 6/6h se dor, por 3 dias"},{"
+  POST /api/patients/abc/encounters -> 404 {"error":{"message":"Paciente não encontrado.","statusCode":404,"details":null}}
+  GET /api/patients -> 200 [{"id":1,"name":"Ana Beatriz Nogueira","birthDate":"1991-03-14","nationalId":"700012345678901","photoUrl":null,"active":true}
+  ```
+  ```
+  $ npm run gate   (cores removidas; filtrado)
+  ✔ tipos ok
+  ✔ no dependency violations found (34 modules, 63 dependencies cruised)
+  ✔ regras de dependência respeitadas
+  # tests 17
+  # pass 10
+  # fail 0
+  # skipped 7
+  ✔ testes verdes
+  ⚠ gitleaks não instalado — checagem pulada (instale: https://github.com/gitleaks/gitleaks)
+  GATE VERDE ✔ — pronto para PR (cole ESTA saída como evidência)
+  EXIT=0
+  real	0m10.354s        ← o PrismaClient não prendeu o processo de teste
+
+  $ git diff --stat e98e650 -- src/services src/controllers src/routes tests
+  (vazio)
+  $ grep -rn "\.\./database" src/
+  (nenhum)
+  ```
+  **O service não percebeu a troca:** diff vazio em services, controllers, rotas e testes. As mudanças ficaram em `src/repositories/*` (adapters + `prisma.ts`), `src/app.ts` (dotenv) e no LEIA-ME.
+- **Revisão adversarial:** prevista ao fim da trilha ORM.
+- **O que EU decidi:**
+  - Substituir os adapters SQLite em vez de manter os dois.
+  - Separar o R1 numa tarefa própria para preservar a prova do "service intocado".
+
+---
+
+## Tarefa: R1 — fechar a corrida da N1 (CNS duplicado → 409, nunca 500) · Trilha: ORM · Rota: agente
+- **Ferramenta/modelo:** Claude Code (extensão VS Code) · Claude Opus 5.5, em Plan Mode
+- **Origem:** achado R1 da revisão adversarial da trilha ARQ, aceito e adiado para a ORM, porque com o better-sqlite3 síncrono a corrida era só teórica.
+- **Tarefa (agente: 4 campos):**
+  ```
+  ## Goal
+  Fechar a corrida da N1: CNS duplicado responde 409 também sob concorrência.
+  O adapter traduz a violação de UNIQUE (P2002) para um erro de DOMÍNIO declarado
+  no port; o service traduz esse erro para ConflictError (409).
+
+  ## Context
+  @INVARIANTES.md (N1) @src/repositories/patients.repository.ts
+  @src/services/patients.service.ts @src/middlewares/errorHandler.ts
+
+  ## Constraints
+  O repository não conhece HttpError (o erro de domínio é dele, o 409 é do
+  service). Fora de escopo: encounters, medications, controllers, rotas, tests/,
+  public/, régua. Sem libs novas. Mensagem do 409 idêntica à atual.
+
+  ## Done when
+  script de corrida (10 POSTs simultâneos × 5 rodadas): toda rodada = 1×201 + 9×409,
+  zero 500, zero "[erro não tratado]";
+  npm run gate: GATE VERDE (inclui o teste "CNS duplicado -> 409").
+  ```
+- **O que deu errado (e é a parte mais importante desta entrada):** antes de corrigir, reproduzi o defeito. **Com o Prisma, ele não era mais teórico. O ORM-3 tinha introduzido uma regressão real da N1**, e o gate continuava verde:
+  ```
+  $ npx tsx scratchpad/corrida.mts   (10 POSTs simultâneos, mesmo CNS, 5 rodadas — ANTES)
+  rodada 1: {"201":1,"409":1,"500":8}
+  rodada 2: {"201":1,"500":9}
+  rodada 3: {"201":1,"500":9}
+  rodada 4: {"201":1,"500":9}
+  rodada 5: {"201":1,"500":9}
+       44 [erro não tratado] PrismaClientKnownRequestError:
+       44 Unique constraint failed on the fields: (`national_id`)
+       44   code: 'P2002',
+  ```
+  44 de 45 duplicatas viraram 500. O teste de fumaça "CNS duplicado → 409" faz as duas requisições **em sequência**, e por isso nunca enxergaria a corrida. Lição registrada: **gate verde prova o que a suíte cobre; a suíte não cobre concorrência.**
+
+  > **Correção posterior (revisão adversarial da trilha ORM):** as frases "a corrida era só teórica" e "o ORM-3 introduziu a regressão" estão **imprecisas**. O revisor rodou a versão `e98e650` (better-sqlite3) com 20 `createPatient` simultâneos no mesmo processo e obteve 1 ok + **19 × `SQLITE_CONSTRAINT_UNIQUE` (500)**. A corrida **já existia desde o ARQ-1**: o port assíncrono criou um ponto de intercalação (`await findByNationalId`), e as 20 checagens rodam antes de qualquer INSERT. Pelo HTTP ela não aparecia, porque cada requisição chega numa macrotask separada e a cadeia síncrona termina antes da próxima. O que o Prisma fez foi torná-la **visível pelo HTTP**, ao introduzir I/O assíncrono de verdade. O defeito nasceu de uma decisão minha de arquitetura (port async), não da troca de motor. Mantive o texto original acima porque o erro de diagnóstico também é dado.
+- **Plano editado?** Uma decisão no Plan Mode: **manter o pré-check `findByNationalId` e também capturar a duplicidade**. O pré-check responde o caso comum sem exceção, e o catch fecha a janela. É o "caminho seguro" que o INVARIANTES N1 já descrevia, e a mensagem do 409 virou uma constante para não ser duplicada. Alternativa recusada: o adapter lançar `ConflictError` direto. Isso faria o repository conhecer HTTP e duplicaria a mensagem.
+- **Mudanças:** `DuplicateNationalIdError` declarado **ao lado do port** (é parte do contrato: todo adapter deve lançá-lo); o adapter Prisma traduz `P2002` para esse erro e relança qualquer outro erro intacto; o service converte para `ConflictError`; o INVARIANTES N1 ganhou uma frase descrevendo isso.
+- **Evidência de pronto:**
+  ```
+  $ npx tsx scratchpad/corrida.mts   (DEPOIS)
+  rodada 1: {"201":1,"409":9}
+  rodada 2: {"201":1,"409":9}
+  rodada 3: {"201":1,"409":9}
+  rodada 4: {"201":1,"409":9}
+  rodada 5: {"201":1,"409":9}
+  linhas '[erro não tratado]': 0
+
+  $ npm run gate   (cores removidas; filtrado)
+  ✔ tipos ok
+  ✔ no dependency violations found (34 modules, 63 dependencies cruised)
+  ✔ regras de dependência respeitadas
+  ok 6 - POST /api/patients com CNS duplicado -> 409 (invariante N1)
+  # tests 17
+  # pass 10
+  # fail 0
+  # skipped 7
+  ✔ testes verdes
+  ⚠ gitleaks não instalado — checagem pulada (instale: https://github.com/gitleaks/gitleaks)
+  GATE VERDE ✔ — pronto para PR (cole ESTA saída como evidência)
+  EXIT=0
+
+  $ git diff --stat -- src/controllers src/routes tests
+  (vazio)
+  ```
+- **O que EU decidi:**
+  - Aceitar o R1 na triagem e adiá-lo para a ORM, onde ele se tornaria real.
+  - Fazer dele uma tarefa separada do ORM-3 (o diff do ORM-3 continua provando "service intocado").
+  - Manter o pré-check junto com o catch.
+
+---
+
+## Tarefa: ORM-5 — baseline de migrations (e a aposentadoria do better-sqlite3) · Trilha: ORM · Rota: agente
+- **Ferramenta/modelo:** Claude Code (extensão VS Code) · Claude Opus 5.5, em Plan Mode
+- **Tarefa (agente: 4 campos):**
+  ```
+  ## Goal
+  ORM-5: transformar o esquema atual na migration inicial (0_init) marcada como
+  aplicada, sem recriar o banco; db:reset passa a ser prisma migrate reset + seed;
+  o better-sqlite3 sai do projeto.
+
+  ## Context
+  @prisma/schema.prisma @prisma.config.ts @package.json @database/seed.sql
+  @INVARIANTES.md (OP-1) @scripts/reset-db.ts @src/database.ts
+
+  ## Constraints
+  O banco real NÃO pode ser recriado na baseline (resolve --applied, não deploy).
+  schema.sql fica intocado (vira histórico — OP-1). Sem libs novas.
+  Fora de escopo: src/ (exceto apagar database.ts), tests/, public/, gate.sh, régua.
+  O comando continua se chamando `npm run db:reset` (os testes e o README o citam).
+
+  ## Done when
+  npx prisma migrate status → "Database schema is up to date!";
+  npx prisma migrate dev (sem mudança no schema) → "Already in sync", sem pedir reset;
+  npm run db:reset → recria pelas migrations + seed (8 pacientes);
+  após o reset, migrate diff --from-schema-datasource ... --exit-code → 0
+    (o 0_init, executado do zero, reproduz exatamente o schema);
+  npm run gate: GATE VERDE; nenhum import de better-sqlite3/database em src/ e scripts/.
+  ```
+- **Plano editado?**
+  1. **Achado na exploração:** a SQL da baseline gerada pelo Prisma contém `Pragma writable_schema=1; CREATE UNIQUE INDEX "sqlite_autoindex_patients_1" …`. O `UNIQUE` inline do `schema.sql` virou um índice interno com o prefixo reservado `sqlite_`, e o Prisma o recria escrevendo direto no catálogo do SQLite. Por ser frágil, **o fluxo inteiro foi ensaiado numa cópia isolada no scratchpad antes de tocar o banco real**. O hash do banco real foi conferido antes e depois do ensaio (`fb0bf1d6…` = `fb0bf1d6…`).
+  2. **Decisão minha:** remover `src/database.ts`, `scripts/reset-db.ts` e o `better-sqlite3` (+ `@types`), que ficaram sem uso. A versão anterior continua no histórico do git, e a régua segue vigiando o `better-sqlite3` caso alguém o traga de volta.
+  3. O seed reaproveita o `database/seed.sql` existente via `migrations.seed` do `prisma.config.ts` (`prisma db execute`), sem lib nova e com uma fonte única dos dados fictícios.
+- **O que deu errado (no ensaio, que existiu para isso):**
+  1. **O Prisma bloqueou o `migrate reset` por ter sido invocado por um agente de IA:**
+     ```
+     Error: Prisma Migrate detected that it was invoked by Claude Code.
+     You are attempting a highly dangerous action that can lead to devastating consequences ...
+     ```
+     O agente parou e me explicou o comando exato, o motivo, que o reset apaga os dados de forma irreversível, que só serve para banco de desenvolvimento, e a avaliação de risco: a cópia no scratchpad era descartável, e o `database/prontuario.db` é banco de desenvolvimento com dados fictícios e de teste. **Eu autorizei explicitamente** ("Sim, pode fazer o reset"), e o texto foi repassado ao Prisma em `PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION`.
+  2. **O seed falhou na 1ª tentativa:** `'prisma' não é reconhecido como um comando interno ou externo`. O comando de seed roda num shell sem `node_modules/.bin` no PATH. Corrigido para `npx prisma db execute …`, que funciona tanto via `npm run` quanto via `npx prisma migrate reset` direto.
+  3. **Um teste meu foi inválido:** o "UNIQUE do CNS funciona?" deu "INSERIU DUPLICADO", mas só porque o seed tinha falhado e o banco estava vazio (o CNS testado não existia). Refeito inserindo o mesmo CNS duas vezes: a 2ª foi barrada com `P2002`.
+  4. O `migration_lock.toml` **não** é criado pelo `resolve`/`reset`. Ele nasce no primeiro `migrate dev` que cria migration (AUTH-2). Não foi escrito à mão.
+- **Evidência de pronto (projeto real):**
+  ```
+  $ npx prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script > prisma/migrations/0_init/migration.sql
+  migrate diff exit=0 (40 linhas)
+  migration.sql idêntico ao ensaiado
+  $ npx prisma migrate resolve --applied 0_init
+  Migration 0_init marked as applied.
+  $ npx prisma migrate status
+  1 migration found in prisma/migrations
+  Database schema is up to date!
+  $ npx prisma migrate dev --name nada
+  Already in sync, no schema change or pending migration was found.
+
+  $ npm run db:reset
+  > prisma migrate reset --force
+  Applying migration `0_init`
+  Database reset successful
+  Running seed command `npx prisma db execute --file database/seed.sql --schema prisma/schema.prisma` ...
+  Script executed successfully.
+  The seed command has been executed.
+  exit=0
+  $ contagens
+  pacientes 8 | atendimentos 5 | prescricoes 3
+  $ migrate diff --exit-code
+  No difference detected.
+  exit=0
+
+  $ npm run gate   (cores removidas; filtrado)
+  ✔ tipos ok
+  ✔ no dependency violations found (32 modules, 61 dependencies cruised)
+  ✔ regras de dependência respeitadas
+  # tests 17
+  # pass 10
+  # fail 0
+  # skipped 7
+  ✔ testes verdes
+  ⚠ gitleaks não instalado — checagem pulada (instale: https://github.com/gitleaks/gitleaks)
+  GATE VERDE ✔ — pronto para PR (cole ESTA saída como evidência)
+  EXIT=0
+  ```
+  Ensaio do zero (cópia no scratchpad, depois da correção do seed): `0_init` aplicado → índice `sqlite_autoindex_patients_1` recriado → `PRAGMA integrity_check: ok` → seed 8/5/3 → CNS duplicado barrado (`P2002`) → `migrate diff` sem diferença.
+- **Observação sobre a régua:** o `pathNot: ^src/database\.ts$` da regra `so-repositories-importam-o-driver` ficou inócuo, porque o arquivo não existe mais. Não foi removido de propósito: a regra continua correta, e editar a régua de novo sem necessidade só polui o diff dela.
+- **Revisão adversarial:** a seguir, cobrindo a trilha ORM inteira.
+- **O que EU decidi:**
+  - Remover o legado better-sqlite3 por completo.
+  - Autorizar explicitamente os dois resets (ensaio e banco de desenvolvimento), depois de ler a avaliação de risco.
+
+---
+
+## Tarefa: revisão adversarial da trilha ORM (ORM-1..5 + R1) · Trilha: ORM · Rota: agente
+- **Ferramenta/modelo:** subagente do Claude Code em **contexto novo** (Claude Opus 5.5), com o roteiro de `docs/code_review.md`. Recebeu só o enunciado da trilha. Foi proibido de editar o projeto e de rodar comandos destrutivos no banco do projeto.
+- **Prompt (resumo):** revisar o working tree contra `e98e650` (fim da ARQ), na ordem do roteiro, com atenção extra a diferenças de comportamento entre better-sqlite3 e Prisma, comparando de fato as duas versões em vez de só raciocinar. Sem autofiltragem.
+- **O que o revisor executou:** extraiu o `e98e650` com `git archive` (sem worktree no repositório). Comparou as duas versões com o app real: **39 requisições, 0 diferenças**. Rodou a corrida via HTTP e dentro do processo, aplicou o `0_init` num banco vazio e simulou uma migration futura no estilo AUTH. **Também foi bloqueado pelo Prisma no `migrate reset` e não contornou o bloqueio** (usou `migrate deploy` + `db execute` num banco vazio).
+- **Triagem (8 aceitos de 14 ≈ 57%; O12 é informativo):**
+
+  | # | Achado | Veredito | Motivo |
+  |---|---|---|---|
+  | O1 | A conexão em `src/repositories/prisma.ts` escapava da régua: `import { prisma } from "../repositories/prisma"` num service passava no gate (provado) | **Aceito** | A instância voltou para `src/database.ts`, que a regra `so-repositories-importam-o-driver` já vigia. **A régua não foi tocada**, e o `pathNot` que tinha ficado morto voltou a ter função. O `toIntId` foi para `repositories/ids.ts`. |
+  | O2 | Clone do zero não sobe: sem `.env`, `db:reset` falha e testes dão 500 (provado) | **Aceito** | README: "Suba em 4 comandos" com `cp .env.example .env`, mais 2 linhas em "Problemas comuns". **Recusei a parte do `postinstall: prisma generate`**: o config exige `DATABASE_URL`, então o `npm install` falharia antes de o `.env` existir. O `db:reset` já gera o client. |
+  | O3 | Banco por baseline × banco do zero: o índice do CNS é implícito num e explícito no outro (DROP falha só no legado) | **Aceito (doc)** | `prisma/LEIA-ME.md`: todo ambiente passa por `npm run db:reset`; nenhum banco legado fica. O do projeto já foi recriado. |
+  | O4 | A concorrência da N1 não é coberta pelo gate | **Aceito** | `scripts/corrida-n1.ts` + `npm run check:n1` (exit ≠ 0 se a N1 quebrar), citado no Enforcement da N1 como camada 1. `tests/` é intocável, então o script fica fora dela. |
+  | O5 | Falta `migration_lock.toml` | **Recusado** | O Prisma o cria no primeiro `migrate dev` que gera migration (AUTH-2). Escrever à mão um arquivo que o Prisma controla é desnecessário. |
+  | O6 | `updatePhoto` com id inexistente lança `P2025` (antes era no-op) | **Recusado** | Inalcançável: o service garante a existência antes, e não existe rota de DELETE. Rever se surgir exclusão. |
+  | O7 | Todo `P2002` em Patient vira "CNS duplicado" | **Recusado** | O `nationalId` é o único `@unique` além do id, e o comentário no adapter avisa isso. Filtrar por `meta.target` é código para um caso inexistente. |
+  | O8 | `Int` do Prisma (32 bits) × rowid do SQLite (64 bits): id > 2³¹ fica inalcançável | **Aceito (doc)** | O comentário do `toIntId` (agora em `ids.ts`) foi corrigido e o limite registrado como aceito: num prontuário que começa no id 1, ele é inalcançável. |
+  | O9 | Docs desatualizadas ou falsas (`repositories/LEIA-ME`, `schema.prisma`, `AGENTS.md`, README) | **Aceito** | Corrigidas. O LEIA-ME agora distingue ORM-3/4 (service intocado) de R1 (service mudou de propósito). O `AGENTS.md:24` voltou a ser verdade com o O1. |
+  | O10 | `return getPatientById(id)` sem `await` dentro do `try` | **Recusado** | O `catch` só traduz `DuplicateNationalIdError`, que o `getPatientById` nunca lança. O resultado é idêntico com ou sem `await`. |
+  | O11 | gitleaks pulado | **Aceito** | Pendente para antes da entrega (mesmo do R9 da ARQ). |
+  | O12 | Escopo além do ORM-1..5: as aprovações estão registradas? | **Informativo** | Sim: triagem do R1 (ARQ), decisões do ORM-5 e o consentimento explícito para os resets, todos neste IA.md. |
+  | O13 | PII em log: o `console.error` de erro do Prisma inclui os argumentos | **Recusado nesta trilha** | O `errorHandler` é anterior ao trabalho e está fora do escopo da ORM; o `toIntId` evita o caso comum. Reconsiderar na AUTH. |
+  | O14 | `db:reset` é bloqueado para agentes de IA | **Aceito** | Nota no `AGENTS.md`: pare e peça consentimento ao humano. |
+  | O15 | Cosméticos (desempate na ordenação, `tsconfig` com `scripts`, `pathNot` morto) | **Recusado** | O desempate mudaria a ordem observável. `scripts/` voltou a existir (O4) e o `pathNot` voltou a ter função (O1). |
+  | + | O IA.md dizia "a corrida era só teórica / o ORM-3 introduziu" | **Aceito** | O revisor provou que a corrida existia no `e98e650` dentro do processo. A correção ficou **anotada** na entrada do R1, sem apagar o texto original. |
+
+- **Evidência das correções:**
+  ```
+  ### O1 — 0) código atual:
+  ✔ no dependency violations found (33 modules, 64 dependencies cruised)
+  ### recaída: import { prisma } from "../database"; void prisma; // RECAIDA O1 (conexao)
+    error so-repositories-importam-o-driver: src/services/patients.service.ts → src/database.ts
+  x 1 dependency violations (1 errors, 0 warnings). 33 modules, 65 dependencies cruised.
+  ### recaída: import { PrismaClient } from "@prisma/client"; void PrismaClient; // RECAIDA (client direto)
+    error so-repositories-importam-o-driver: src/services/patients.service.ts → node_modules/@prisma/client/default.js
+  x 1 dependency violations (1 errors, 0 warnings). 33 modules, 65 dependencies cruised.
+  ### restaurado: arquivo idêntico
+  ✔ no dependency violations found (33 modules, 64 dependencies cruised)
+  ```
+  ```
+  ### O4 — 1) código atual: npm run check:n1
+  rodada 1: 201×1 409×9 outros: [] ✔
+  ...  (5 rodadas iguais)
+  N1 OK ✔ — 1×201 + 9×409 em todas as rodadas
+  exit=0
+  ### 2) com o catch da N1 desligado:
+  rodada 1: 201×1 409×1 outros: [500,500,500,500,500,500,500,500] ✘
+  rodada 2: 201×1 409×0 outros: [500,500,500,500,500,500,500,500,500] ✘
+  ...
+  N1 QUEBRADA ✘ — CNS duplicado escapou do 409
+  exit=1
+  ### 3) restaurado: arquivo idêntico
+  ```
+  ```
+  $ npm run gate   (cores removidas; filtrado)
+  ✔ tipos ok
+  ✔ no dependency violations found (33 modules, 64 dependencies cruised)
+  ✔ regras de dependência respeitadas
+  # tests 17
+  # pass 10
+  # fail 0
+  # skipped 7
+  ✔ testes verdes
+  ⚠ gitleaks não instalado — checagem pulada (instale: https://github.com/gitleaks/gitleaks)
+  GATE VERDE ✔ — pronto para PR (cole ESTA saída como evidência)
+  EXIT=0
+  $ git diff --numstat 6f19576 -- .dependency-cruiser.cjs gate.sh tests/ public/
+  11	0	base-mini-prontuario-t3/.dependency-cruiser.cjs
+  $ git diff --stat e98e650 -- src/controllers src/routes tests
+  (vazio)
+  ```
+  Não verificado por mim: um clone 100% do zero seguindo o README novo. A base é a prova do revisor (com `.env`, sobe) e o `db:reset` já gera o client (visto na saída do ORM-5).
+- **O que EU decidi:** a triagem acima. Destaques: aceitar mover a conexão para `database.ts` em vez de endurecer a régua; recusar o `postinstall`; e manter visível o meu erro de diagnóstico sobre a origem da corrida.

@@ -16,8 +16,13 @@
  * ============================================================
  */
 import { ConflictError, NotFoundError } from "../errors/HttpError";
-import { patientsRepository } from "../repositories/patients.repository";
+import {
+  DuplicateNationalIdError,
+  patientsRepository,
+} from "../repositories/patients.repository";
 import type { CreatePatientInput } from "../validation/patients.schemas";
+
+const CNS_DUPLICADO = "Já existe um paciente com este CNS.";
 
 export async function listPatients() {
   return patientsRepository.findAll();
@@ -39,11 +44,22 @@ export async function createPatient(input: CreatePatientInput) {
   const duplicate = await patientsRepository.findByNationalId(input.nationalId);
 
   if (duplicate) {
-    throw new ConflictError("Já existe um paciente com este CNS.");
+    throw new ConflictError(CNS_DUPLICADO);
   }
 
-  const id = await patientsRepository.create(input);
-  return getPatientById(id);
+  try {
+    const id = await patientsRepository.create(input);
+    return getPatientById(id);
+  } catch (error) {
+    // A janela de corrida: duas requisições com o mesmo CNS passam
+    // juntas pela checagem acima. O UNIQUE do banco barra a segunda,
+    // e o repository avisa no vocabulário do domínio — aqui ela vira
+    // o mesmo 409, nunca um 500 (invariante N1).
+    if (error instanceof DuplicateNationalIdError) {
+      throw new ConflictError(CNS_DUPLICADO);
+    }
+    throw error;
+  }
 }
 
 export async function setPatientPhoto(id: number, photoUrl: string) {

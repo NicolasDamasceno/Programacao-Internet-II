@@ -7,6 +7,11 @@
  * sobem numa porta efêmera, sem tocar a porta 3000.
  * ============================================================
  */
+// Primeira linha de propósito: carrega o .env (DATABASE_URL para o
+// Prisma; JWT_SECRET na trilha AUTH) antes de qualquer módulo ler
+// process.env. Fica aqui — e não no server.ts — porque os testes
+// importam o app direto.
+import "dotenv/config";
 import express from "express";
 import { patientsRouter } from "./routes/patients.routes";
 import { encountersRouter } from "./routes/encounters.routes";

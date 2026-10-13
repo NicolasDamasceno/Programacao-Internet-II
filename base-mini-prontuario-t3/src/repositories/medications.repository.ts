@@ -4,10 +4,12 @@
  * ------------------------------------------------------------
  * Mesmo desenho de patients/encounters.repository.ts:
  *   - MedicationsRepository: o PORT (assíncrono, fala domínio).
- *   - SqliteMedicationsRepository: o ADAPTER (SQL + snake_case).
+ *   - PrismaMedicationsRepository: o ADAPTER (ORM-4; o adapter
+ *     better-sqlite3 da trilha ARQ vive no histórico do git).
  * ============================================================
  */
-import { db } from "../database";
+import { prisma } from "../database";
+import { toIntId } from "./ids";
 import type { CreateMedicationInput } from "../validation/medications.schemas";
 
 /** A prescrição como o domínio (e a API) a conhece — no FHIR, MedicationRequest. */
@@ -25,48 +27,43 @@ export interface MedicationsRepository {
   create(encounterId: number, input: CreateMedicationInput): Promise<number>;
 }
 
-/** A linha como o banco a devolve — este formato não sai deste arquivo. */
-type MedicationRow = {
-  id: number;
-  encounter_id: number;
-  medication: string;
-  dosage: string;
-};
+/** Os campos que o domínio conhece — e só eles. */
+const MEDICATION_FIELDS = {
+  id: true,
+  encounterId: true,
+  medication: true,
+  dosage: true,
+} as const;
 
-function toMedicationRequest(row: MedicationRow): MedicationRequest {
-  return {
-    id: row.id,
-    encounterId: row.encounter_id,
-    medication: row.medication,
-    dosage: row.dosage,
-  };
-}
-
-const SELECT = "SELECT id, encounter_id, medication, dosage FROM medication_requests";
-
-export class SqliteMedicationsRepository implements MedicationsRepository {
+export class PrismaMedicationsRepository implements MedicationsRepository {
   async findByEncounterId(encounterId: number) {
-    const rows = db
-      .prepare(`${SELECT} WHERE encounter_id = ? ORDER BY id`)
-      .all(encounterId) as MedicationRow[];
-    return rows.map(toMedicationRequest);
+    const validId = toIntId(encounterId);
+    if (validId === undefined) return [];
+    return prisma.medicationRequest.findMany({
+      where: { encounterId: validId },
+      orderBy: { id: "asc" },
+      select: MEDICATION_FIELDS,
+    });
   }
 
   async findById(id: number) {
-    const row = db.prepare(`${SELECT} WHERE id = ?`).get(id) as MedicationRow | undefined;
-    return row ? toMedicationRequest(row) : undefined;
+    const validId = toIntId(id);
+    if (validId === undefined) return undefined;
+    const medication = await prisma.medicationRequest.findUnique({
+      where: { id: validId },
+      select: MEDICATION_FIELDS,
+    });
+    return medication ?? undefined;
   }
 
   async create(encounterId: number, input: CreateMedicationInput) {
-    const result = db
-      .prepare(
-        `INSERT INTO medication_requests (encounter_id, medication, dosage)
-         VALUES (?, ?, ?)`,
-      )
-      .run(encounterId, input.medication, input.dosage);
-    return Number(result.lastInsertRowid);
+    const medication = await prisma.medicationRequest.create({
+      data: { encounterId, medication: input.medication, dosage: input.dosage },
+      select: { id: true },
+    });
+    return medication.id;
   }
 }
 
 /** A instância que o resto do sistema usa — tipada pelo PORT. */
-export const medicationsRepository: MedicationsRepository = new SqliteMedicationsRepository();
+export const medicationsRepository: MedicationsRepository = new PrismaMedicationsRepository();

@@ -1,19 +1,19 @@
 /**
- * Conexão única com o banco SQLite (better-sqlite3).
+ * Conexão única com o banco — o Prisma Client (trilha ORM).
  *
- * Este arquivo é INFRAESTRUTURA. Pela Regra da Dependência, só a
- * borda do sistema pode conhecê-lo — depois da trilha ARQ, apenas
- * os Repositories (a régua cobra: so-repositories-importam-o-driver).
+ * Este arquivo é INFRAESTRUTURA. Pela Regra da Dependência, só os
+ * Repositories podem conhecê-lo — e a régua cobra:
+ * `so-repositories-importam-o-driver` proíbe qualquer outra camada
+ * de importar `src/database` (ou o @prisma/client direto).
  *
- * Na trilha ORM ele será aposentado em favor do Prisma Client —
- * e, se a arquitetura estiver certa, NENHUM service perceberá.
+ * Por que aqui, e não em src/repositories/? Porque um arquivo DENTRO
+ * de repositories/ fica fora do alcance da regra: um service poderia
+ * importar `{ prisma }` de lá e pular o port sem o gate perceber
+ * (achado O1 da revisão adversarial da trilha ORM).
+ *
+ * Uma instância para o processo inteiro — cada `new PrismaClient()`
+ * abriria sua própria conexão.
  */
-import Database from "better-sqlite3";
-import { join } from "node:path";
+import { PrismaClient } from "@prisma/client";
 
-export const DATABASE_FILE = join(process.cwd(), "database", "prontuario.db");
-
-export const db = new Database(DATABASE_FILE);
-
-// SQLite não aplica chave estrangeira por padrão. Isso liga a verificação.
-db.pragma("foreign_keys = ON");
+export const prisma = new PrismaClient();

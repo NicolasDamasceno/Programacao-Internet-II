@@ -15,3 +15,24 @@ O Prisma já está instalado (`prisma` + `@prisma/client`), mas o
 5. Marque a baseline de migrations conforme visto em aula; a
    partir daí vale o invariante OP-1 (esquema só muda por
    migration — a tabela `users` da trilha AUTH nasce assim).
+
+## Como a baseline foi feita (ORM-5)
+
+    npx prisma migrate diff --from-empty       --to-schema-datamodel prisma/schema.prisma --script       > prisma/migrations/0_init/migration.sql
+    npx prisma migrate resolve --applied 0_init   # registra, NÃO executa
+
+`npm run db:reset` agora é `prisma migrate reset --force`: recria o
+banco pelas migrations e roda o seed (`database/seed.sql`, via
+`migrations.seed` do `prisma.config.ts`). O antigo
+`scripts/reset-db.ts` (better-sqlite3 + schema.sql) foi aposentado.
+
+Atenção: o `0_init` contém `Pragma writable_schema` — é como o Prisma
+recria o índice interno `sqlite_autoindex_patients_1` (o UNIQUE do
+CNS). Foi ensaiado do zero numa cópia antes de ir para o projeto.
+
+Consequência (achado O3 da revisão): num banco ANTIGO apenas marcado
+com `resolve --applied`, esse índice é implícito (do `UNIQUE` inline e
+impossível de dropar); num banco criado do zero pelo `0_init`, é
+explícito. Para não existirem dois "mesmos" bancos diferentes, **todo
+ambiente passa por `npm run db:reset`** — nenhum banco legado fica
+para trás (o deste projeto já foi recriado assim).

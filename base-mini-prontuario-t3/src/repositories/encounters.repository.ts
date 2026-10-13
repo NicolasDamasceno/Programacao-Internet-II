@@ -4,10 +4,12 @@
  * ------------------------------------------------------------
  * Mesmo desenho de patients.repository.ts:
  *   - EncountersRepository: o PORT (assíncrono, fala domínio).
- *   - SqliteEncountersRepository: o ADAPTER (SQL + snake_case).
+ *   - PrismaEncountersRepository: o ADAPTER (ORM-4; o adapter
+ *     better-sqlite3 da trilha ARQ vive no histórico do git).
  * ============================================================
  */
-import { db } from "../database";
+import { prisma } from "../database";
+import { toIntId } from "./ids";
 import type { CreateEncounterInput } from "../validation/encounters.schemas";
 
 /** Encounter como o domínio (e a API) o conhece. */
@@ -26,51 +28,54 @@ export interface EncountersRepository {
   create(patientId: number, input: CreateEncounterInput): Promise<number>;
 }
 
-/** A linha como o banco a devolve — este formato não sai deste arquivo. */
-type EncounterRow = {
-  id: number;
-  patient_id: number;
-  started_at: string;
-  chief_complaint: string;
-  notes: string | null;
-};
+/**
+ * Os campos que o domínio conhece — e só eles. Quando a trilha
+ * AUTH acrescentar professional_id ao model, ele não vaza na
+ * resposta por acidente: entra aqui por decisão.
+ */
+const ENCOUNTER_FIELDS = {
+  id: true,
+  patientId: true,
+  startedAt: true,
+  chiefComplaint: true,
+  notes: true,
+} as const;
 
-function toEncounter(row: EncounterRow): Encounter {
-  return {
-    id: row.id,
-    patientId: row.patient_id,
-    startedAt: row.started_at,
-    chiefComplaint: row.chief_complaint,
-    notes: row.notes,
-  };
-}
-
-const SELECT = "SELECT id, patient_id, started_at, chief_complaint, notes FROM encounters";
-
-export class SqliteEncountersRepository implements EncountersRepository {
+export class PrismaEncountersRepository implements EncountersRepository {
   async findByPatientId(patientId: number) {
-    // Ordenamos no SQL: o banco tem índice e o dado chega pronto.
-    const rows = db
-      .prepare(`${SELECT} WHERE patient_id = ? ORDER BY started_at DESC`)
-      .all(patientId) as EncounterRow[];
-    return rows.map(toEncounter);
+    const validId = toIntId(patientId);
+    if (validId === undefined) return [];
+    // Ordenação no banco (há índice em patient_id); o dado chega pronto.
+    return prisma.encounter.findMany({
+      where: { patientId: validId },
+      orderBy: { startedAt: "desc" },
+      select: ENCOUNTER_FIELDS,
+    });
   }
 
   async findById(id: number) {
-    const row = db.prepare(`${SELECT} WHERE id = ?`).get(id) as EncounterRow | undefined;
-    return row ? toEncounter(row) : undefined;
+    const validId = toIntId(id);
+    if (validId === undefined) return undefined;
+    const encounter = await prisma.encounter.findUnique({
+      where: { id: validId },
+      select: ENCOUNTER_FIELDS,
+    });
+    return encounter ?? undefined;
   }
 
   async create(patientId: number, input: CreateEncounterInput) {
-    const result = db
-      .prepare(
-        `INSERT INTO encounters (patient_id, started_at, chief_complaint, notes)
-         VALUES (?, ?, ?, ?)`,
-      )
-      .run(patientId, input.startedAt, input.chiefComplaint, input.notes ?? null);
-    return Number(result.lastInsertRowid);
+    const encounter = await prisma.encounter.create({
+      data: {
+        patientId,
+        startedAt: input.startedAt,
+        chiefComplaint: input.chiefComplaint,
+        notes: input.notes ?? null,
+      },
+      select: { id: true },
+    });
+    return encounter.id;
   }
 }
 
 /** A instância que o resto do sistema usa — tipada pelo PORT. */
-export const encountersRepository: EncountersRepository = new SqliteEncountersRepository();
+export const encountersRepository: EncountersRepository = new PrismaEncountersRepository();

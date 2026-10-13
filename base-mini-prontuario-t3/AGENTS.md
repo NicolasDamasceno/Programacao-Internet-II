@@ -4,13 +4,16 @@ Leia isto antes de qualquer tarefa. Cada linha daqui é paga em
 toda mensagem da sessão — por isso o arquivo é curto de propósito.
 
 ## Stack
-Node 22 · Express 5 · TypeScript strict · better-sqlite3 (sendo
-substituído por Prisma na trilha ORM) · Zod 4 · Multer.
+Node 22 · Express 5 · TypeScript strict · Prisma 6 (SQLite; o
+better-sqlite3 saiu na trilha ORM) · Zod 4 · Multer.
 Frontend vanilla em `public/` — **fora do escopo de qualquer tarefa**.
 
 ## Comandos
 - `npm run dev` — sobe em http://localhost:3000
-- `npm run db:reset` — recria o SQLite com seed
+- `npm run db:reset` — `prisma migrate reset --force`: recria pelas migrations + seed.
+  O Prisma BLOQUEIA esse comando quando chamado por agente de IA: pare e peça
+  consentimento explícito ao humano (ele apaga todos os dados).
+- `npm run check:n1` — prova de concorrência da invariante N1 (CNS → 409)
 - `npm run check` — `tsc --noEmit`
 - `npm run arch` — dependency-cruiser (regras de camada)
 - `npm run test` — testes de API (porta efêmera)

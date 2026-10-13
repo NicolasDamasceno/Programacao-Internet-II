@@ -1,0 +1,57 @@
+// ============================================================
+// Schema Prisma do Mini-Prontuário — nasceu de `prisma db pull`
+// (introspecção do banco que JÁ existia), e depois ganhou o passe
+// de nomes do ORM-2: models e campos em camelCase, como a API;
+// @map/@@map apontam para as tabelas e colunas reais (snake_case).
+// O @map não mudou nada físico — só o nome LÓGICO de cada coisa.
+// Desde o ORM-5, o banco é criado por prisma/migrations (0_init).
+// ============================================================
+
+// prisma-client-js (clássico) SEM `output`: o client fica em @prisma/client,
+// fora de src/ — e a regra so-repositories-importam-o-driver o enxerga.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  // Relativo à pasta DESTE arquivo (prisma/): no .env é "file:../database/prontuario.db".
+  url      = env("DATABASE_URL")
+}
+
+model Patient {
+  id         Int         @id @default(autoincrement())
+  name       String
+  birthDate  String      @map("birth_date")
+  nationalId String      @unique(map: "sqlite_autoindex_patients_1") @map("national_id")
+  photoUrl   String?     @map("photo_url")
+  // SQLite não tem BOOLEAN: 0/1. A tradução para boolean é do adapter.
+  active     Int         @default(1)
+  encounters Encounter[]
+
+  @@map("patients")
+}
+
+model Encounter {
+  id                 Int                 @id @default(autoincrement())
+  patientId          Int                 @map("patient_id")
+  startedAt          String              @map("started_at")
+  chiefComplaint     String              @map("chief_complaint")
+  notes              String?
+  patient            Patient             @relation(fields: [patientId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  medicationRequests MedicationRequest[]
+
+  @@index([patientId], map: "idx_encounters_patient")
+  @@map("encounters")
+}
+
+model MedicationRequest {
+  id          Int       @id @default(autoincrement())
+  encounterId Int       @map("encounter_id")
+  medication  String
+  dosage      String
+  encounter   Encounter @relation(fields: [encounterId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([encounterId], map: "idx_medreq_encounter")
+  @@map("medication_requests")
+}
