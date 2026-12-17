@@ -6,6 +6,7 @@
  * getPatientById, que lança o 404. Controller só traduz HTTP.
  */
 import type { Request, Response } from "express";
+import { currentUser } from "../middlewares/auth";
 import * as encountersService from "../services/encounters.service";
 
 export async function listByPatient(request: Request, response: Response) {
@@ -17,6 +18,7 @@ export async function create(request: Request, response: Response) {
   const created = await encountersService.createEncounter(
     Number(request.params.id),
     request.body,
+    currentUser(request).id, // AUTH-8: quem registrou
   );
   response.status(201).json(created);
 }

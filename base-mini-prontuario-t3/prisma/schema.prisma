@@ -38,7 +38,12 @@ model Encounter {
   startedAt          String              @map("started_at")
   chiefComplaint     String              @map("chief_complaint")
   notes              String?
+  // AUTH-8: QUEM registrou o atendimento — a regra "só quem registrou
+  // prescreve" depende disto. Opcional: os atendimentos anteriores à
+  // identidade (seed) não têm autor, e ninguém prescreve neles.
+  professionalId     Int?                @map("professional_id")
   patient            Patient             @relation(fields: [patientId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  professional       User?               @relation(fields: [professionalId], references: [id], onDelete: Restrict)
   medicationRequests MedicationRequest[]
 
   @@index([patientId], map: "idx_encounters_patient")
@@ -65,6 +70,7 @@ model User {
   email        String @unique
   passwordHash String @map("password_hash")
   role         String // admin | profissional | recepcao (validado pelo Zod na entrada)
+  encounters   Encounter[]
 
   @@map("users")
 }

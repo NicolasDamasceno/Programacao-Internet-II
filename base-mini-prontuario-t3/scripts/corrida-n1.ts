@@ -14,7 +14,11 @@
  * adversarial (R1/O4 no IA.md). Fica fora de tests/ porque aquela
  * pasta é intocável; é a camada 1 do enforcement da N1.
  *
- * Efeito colateral: cria 5 pacientes "Corrida N1" no banco.
+ * Desde a trilha AUTH, criar paciente exige crachá: o script
+ * registra um usuário `recepcao` descartável e usa o token dele
+ * (recepção pode criar paciente — matriz de permissões).
+ *
+ * Efeito colateral: cria 5 pacientes "Corrida N1" e 1 usuário no banco.
  * ============================================================
  */
 import type { AddressInfo } from "node:net";
@@ -27,6 +31,7 @@ async function main() {
   const server = app.listen(0);
   await new Promise((resolve) => server.once("listening", resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const headers = { "Content-Type": "application/json", Authorization: `Bearer ${await tokenDeRecepcao(base)}` };
 
   let falhou = false;
   for (let rodada = 1; rodada <= RODADAS; rodada++) {
@@ -37,7 +42,7 @@ async function main() {
       Array.from({ length: SIMULTANEOS }, () =>
         fetch(`${base}/api/patients`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers,
           body,
         }).then((response) => response.status),
       ),
@@ -53,6 +58,23 @@ async function main() {
   server.close();
   console.log(falhou ? "N1 QUEBRADA ✘ — CNS duplicado escapou do 409" : "N1 OK ✔ — 1×201 + 9×409 em todas as rodadas");
   process.exit(falhou ? 1 : 0);
+}
+
+async function tokenDeRecepcao(base: string): Promise<string> {
+  const credenciais = {
+    email: `corrida.n1.${Date.now()}@teste.local`,
+    password: "senha-forte-de-teste",
+  };
+  const headers = { "Content-Type": "application/json" };
+  const registro = await fetch(`${base}/api/auth/register`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ ...credenciais, name: "Corrida N1", role: "recepcao" }),
+  });
+  if (registro.status !== 201) throw new Error(`register respondeu ${registro.status}`);
+  const login = await fetch(`${base}/api/auth/login`, { method: "POST", headers, body: JSON.stringify(credenciais) });
+  const { token } = (await login.json()) as { token: string };
+  return token;
 }
 
 main();

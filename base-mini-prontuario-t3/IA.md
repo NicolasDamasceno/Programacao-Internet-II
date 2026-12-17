@@ -1142,3 +1142,95 @@ Um registro por tarefa relevante. Evidência é saída de terminal colada, não 
   ✖ ATAQUE 1, 2, 3, 6   (AUTH-6/7/8, próxima tarefa)
   ```
 - **O que EU decidi:** a régua é contrato da atividade, não preferência de arquitetura. A hexagonal tem valor, mas como entrega separada (branch), não por cima da Atividade C.
+
+---
+
+## Tarefa: AUTH-6/7/8 — matriz de permissões e a regra "só quem registrou prescreve" · Trilha: AUTH · Rota: agente
+- **Ferramenta/modelo:** omp (CLI) · Claude Opus 5.5
+- **Tarefa (agente: 4 campos):**
+  ```
+  ## Goal
+  Parte não guiada da AUTH: aplicar a matriz de permissões do README nas
+  rotas e implementar "Prescrever: só no atendimento que registrou".
+
+  ## Context
+  @README.md (matriz) @tests/auth.attacks.test.ts (contrato 2) @requests.http (A1–A7)
+  @src/middlewares/auth.ts @src/routes/*.routes.ts @src/services/medications.service.ts
+  @src/repositories/encounters.repository.ts @prisma/schema.prisma @INVARIANTES.md (N2, OP-1)
+
+  ## Constraints
+  Papel se decide na porta (middleware); domínio se decide na cozinha (service).
+  Autor do atendimento por migration (OP-1), sem vazar na resposta da API.
+  Recepção continua criando paciente (ATAQUE 4). public/, gate.sh e régua intocados.
+  Sem libs novas.
+
+  ## Done when
+  npm run gate VERDE: 7/7 de auth.attacks (zero SKIP), smoke verde;
+  A1–A7 do requests.http com o status anotado; tela de login acende e mostra o papel;
+  check:n1 verde.
+  ```
+- **Decisões:**
+  1. **AUTH-6 `requireRole(...papeis)`** em `middlewares/auth.ts`: papel fora da lista → `ForbiddenError` (403). Roda depois do `requireAuth`. Se for montado sem ele, falha **fechado** (401), nunca deixa passar.
+  2. **AUTH-7 nas rotas:** `router.use(requireAuth)` nos três routers. Pacientes: só o crachá, porque os três papéis podem (ATAQUE 4). Registrar atendimento: `requireRole("admin", "profissional")`. Ver prescrições: `requireRole("admin", "profissional")`. Prescrever: `requireRole("profissional")`. Ordem na esteira: 401 → 403 → 400 (Zod) → 404/409 (service). O upload confere o crachá **antes** de o multer gravar em disco.
+  3. **AUTH-8, o coração:** migration `add_encounter_professional` (`professional_id` opcional, FK para `users`, `ON DELETE RESTRICT`: não se apaga quem assinou um atendimento). `createEncounter` grava o autor. `medications.service.createMedication` lê o autor por `findProfessionalId` (`undefined` = 404, `null` = atendimento sem autor = 403) e barra quem não é `profissional` ou não é o autor. O papel é **conferido de novo no service** de propósito: "nem admin prescreve" é regra de domínio e não pode depender de a rota ter sido montada certa.
+  4. **`professional_id` fora da resposta** (`ENCOUNTER_FIELDS`): é dado de autorização. O contrato da API não muda.
+  5. **Atendimentos do seed ficam sem autor (`null`):** ninguém prescreve neles. Inventar autor para dado histórico seria mentir no prontuário.
+- **O que deu errado:**
+  - **O teste de fumaça quebrou (esperado):** com a matriz aplicada, todas as rotas sem token passaram a dar 401. O cabeçalho do arquivo o declara intocável **nas trilhas ARQ e ORM**, e esta é a AUTH. **Decisão minha:** o arquivo passou a fazer login de um `profissional` no `before()` e mandar o crachá. Nenhuma asserção de status mudou. Só a prescrição passou a usar um atendimento registrado pelo próprio profissional, porque o atendimento 1 do seed não tem autor:
+    ```
+    -  const created = await api("/api/encounters/1/medications", {
+    +  const encounter = await api("/api/patients/1/encounters", { ... });   // o profissional registra
+    +  const created = await api(`/api/encounters/${encounterId}/medications`, {
+    -  assert.equal(med.encounterId, 1);
+    +  assert.equal(med.encounterId, encounterId);
+    ```
+  - **`scripts/corrida-n1.ts` passou a receber 401:** agora registra uma `recepcao` descartável e usa o token dela.
+  - **`requests.http`:** o bloco AUTH foi descomentado e ligado por variáveis (`# @name loginProfissional` → `{{token}}`). O BLOCO 0 ganhou `Authorization`. A prescrição do item 12 usa o atendimento do item 9, e entrou o 12b (atendimento do seed → 403).
+- **Evidência de pronto:**
+  ```
+  ✔ tipos ok
+  ✔ no dependency violations found (39 modules, 94 dependencies cruised)
+  ✔ ATAQUE 1 — sem token: POST encounter -> 401
+  ✔ ATAQUE 2 — token ADULTERADO: assinatura invalida -> 401
+  ✔ ATAQUE 3 — papel errado: recepcao tenta prescrever -> 403 (invariante N2)
+  ✔ ATAQUE 4 — recepcao consegue o que a matriz permite: criar paciente -> 201
+  ✔ ATAQUE 5 — login com senha errada -> 401 SEM revelar qual campo errou
+  ✔ ATAQUE 6 — regra de domínio: profissional B não prescreve no atendimento do profissional A
+  ℹ tests 22 · pass 22 · fail 0 · skipped 0
+  GATE VERDE ✔ — pronto para PR
+  ```
+  (4/4 Segredos: gitleaks não está instalado nesta máquina, então a checagem foi pulada. Pela regra da casa, isso não conta como verde na entrega final.)
+
+  Matriz inteira, medida contra o app real (script descartável):
+  ```
+  ação                                   admin prof recep sem
+  Ver pacientes                          200  200  200  401
+  Ver atendimentos                       200  200  200  401
+  Criar paciente                         201  201  201  401
+  Enviar foto                            200  200  200  401
+  Registrar atendimento                  201  201  403  401
+  Ver prescrições                        200  200  403  401
+  Prescrever (atend. do profissional)    403  201  403  401
+  Prescrever (atend. do admin)           403  403  403  401
+  ```
+  A7 (token expirado, com `JWT_EXPIRES_IN=2s`):
+  ```
+  antes de expirar: 200 {"id":29,"name":"A7","role":"profissional"}
+  depois de 3s: 401 {"error":{"message":"Sessão expirada. Faça login novamente.","statusCode":401,"details":null}}
+  ```
+  `npm run check:n1`: `N1 OK ✔ — 1×201 + 9×409 em todas as rodadas`.
+
+  Frontend: abri `http://localhost:3000` num navegador. A tela "Entrar" apareceu sozinha. Depois do login, o cabeçalho mostra "Dra. Front · **Profissional de saúde** · Sair" e a lista de pacientes carrega.
+- **Revisão adversarial** (subagente `reviewer` em contexto novo, roteiro de `docs/code_review.md`). Ele mediu a matriz contra o app real e chegou à mesma tabela acima.
+
+  | # | Achado | Veredito | Motivo |
+  |---|---|---|---|
+  | V1 | Token **válido** de usuário que não existe mais (ex.: emitido antes de um `db:reset`) → `POST encounter` estoura a FK de `professional_id` → **500** (provado com token assinado para o id 2147483000) | **Aceito** | Defeito real que este patch introduziu. `createEncounter` confere o autor via `usersRepository.findById` e responde 401 "Sessão inválida". Teste novo em `tests/auth.matriz.test.ts`, que **falha** com a checagem desligada (`✖ token VÁLIDO de usuário que não existe mais ... -> 401, nunca 500`). |
+  | V2 | Atendimento registrado por admin nunca recebe prescrição (admin não prescreve, e nenhum profissional é o autor) | **Recusado** | É a leitura literal da matriz: admin registra, só o autor prescreve, admin não prescreve. A alternativa do revisor (gravar `null` quando o admin registra) **apaga quem registrou** o atendimento, e isso é dado de auditoria de prontuário. Se o professor quiser outro comportamento, a matriz muda primeiro. |
+  | V3 | Registro público com papel escolhido pelo cliente: qualquer um se cadastra `admin`/`profissional` e anula a matriz | **Recusado nesta tarefa** | Anterior ao patch e já registrado como **risco aceito** no AUTH-1..5: o `setup` dos testes de ataque (contrato do professor) se registra sem token com `profissional` e `recepcao`. Fechar o registro quebra o contrato. Fica na autoavaliação como a primeira coisa a mudar fora da sala de aula. |
+  | V4 | Controllers importam `currentUser` de `middlewares/auth` (AGENTS.md: controller "importa apenas services") | **Recusado** | `middlewares/` é utilitário de borda (AGENTS.md), e controller já importava `errors/`. A alternativa é `request.user!` espalhado: a mesma dependência, só que escondida. A régua não proíbe essa seta. |
+  | V5 | Células da matriz sem teste automático: admin prescreve, recepção vê prescrições, atendimento sem autor, atendimento inexistente | **Aceito** | Invariante que não é executável é decoração. Entrou `tests/auth.matriz.test.ts` (5 testes) e o gate passou de 17 para 22. |
+  | V6 | `migration_lock.toml` aparece como modificado | **Aceito (sem ação)** | É só LF/CRLF: `git diff` vem vazio e o arquivo não entra no commit. |
+
+  Aceitação: 3 de 6 (50%).
+- **O que EU decidi:** guardar o autor no atendimento e conferir no service. A regra precisa de um **dado** que o middleware não tem, que é exatamente a pergunta da última linha da matriz. Também decidi conferir o papel de novo no service, recusar V2 (auditoria vale mais que simetria) e manter V3 como risco documentado.

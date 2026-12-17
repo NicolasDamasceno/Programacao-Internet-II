@@ -24,14 +24,19 @@ export type Encounter = {
 export interface EncountersRepository {
   findByPatientId(patientId: number): Promise<Encounter[]>;
   findById(id: number): Promise<Encounter | undefined>;
+  /**
+   * Quem registrou o atendimento (AUTH-8). `null` = atendimento sem
+   * autor (anterior à identidade); `undefined` = atendimento não existe.
+   */
+  findProfessionalId(id: number): Promise<number | null | undefined>;
   /** Devolve o id gerado pelo banco. */
-  create(patientId: number, input: CreateEncounterInput): Promise<number>;
+  create(patientId: number, input: CreateEncounterInput, professionalId: number): Promise<number>;
 }
 
 /**
- * Os campos que o domínio conhece — e só eles. Quando a trilha
- * AUTH acrescentar professional_id ao model, ele não vaza na
- * resposta por acidente: entra aqui por decisão.
+ * Os campos que o domínio conhece — e só eles. O professional_id
+ * (AUTH-8) fica FORA de propósito: é dado de autorização, lido só
+ * por findProfessionalId, e não muda o contrato da resposta.
  */
 const ENCOUNTER_FIELDS = {
   id: true,
@@ -63,13 +68,24 @@ export class PrismaEncountersRepository implements EncountersRepository {
     return encounter ?? undefined;
   }
 
-  async create(patientId: number, input: CreateEncounterInput) {
+  async findProfessionalId(id: number) {
+    const validId = toIntId(id);
+    if (validId === undefined) return undefined;
+    const encounter = await prisma.encounter.findUnique({
+      where: { id: validId },
+      select: { professionalId: true },
+    });
+    return encounter ? encounter.professionalId : undefined;
+  }
+
+  async create(patientId: number, input: CreateEncounterInput, professionalId: number) {
     const encounter = await prisma.encounter.create({
       data: {
         patientId,
         startedAt: input.startedAt,
         chiefComplaint: input.chiefComplaint,
         notes: input.notes ?? null,
+        professionalId,
       },
       select: { id: true },
     });

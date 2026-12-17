@@ -22,8 +22,8 @@ Regra de promoção: violou 1× → reescreva a entrada mais clara;
 
 ## N2 — Prescrição exige papel autorizado
 - **Invariante:** `POST /api/encounters/:id/medications` só com papel `profissional` (e a regra fina de domínio da trilha AUTH: só quem registrou o atendimento prescreve nele). `recepcao` recebe `403`; sem token, `401`.
-- **Caminho seguro:** o *quem é você* fica no middleware (adapter de entrada); a regra fina fica no service — jamais espalhada em rotas.
-- **Enforcement:** hoje **camada 1 (advisório)** — sobe para camada 2 quando a trilha AUTH existir: `tests/auth.attacks.test.ts` liga sozinho e o gate passa a cobrar os 401/403.
+- **Caminho seguro:** o *quem é você* fica no middleware (adapter de entrada): `requireAuth` (401) e `requireRole` (403 por papel) nas rotas. A regra fina fica no service: `medications.service.createMedication` compara o autor do atendimento (`encounters.professional_id`) com quem prescreve. Ela nunca fica espalhada em rotas.
+- **Enforcement:** **camada 2 (teste)** — `tests/auth.attacks.test.ts` acordado e dentro do gate: ATAQUE 3 (recepção → 403) e ATAQUE 6 (profissional B no atendimento de A → 403).
 
 ## OP1 — Esquema só muda por migration
 - **Invariante:** a partir da trilha ORM, nenhuma mudança de esquema fora de `prisma migrate`. `schema.sql` vira histórico; editar o `.db` na mão é corromper a linha do tempo.

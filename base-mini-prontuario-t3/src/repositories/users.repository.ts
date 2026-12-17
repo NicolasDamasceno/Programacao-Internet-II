@@ -12,6 +12,7 @@
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "../database";
+import { toIntId } from "./ids";
 import type { Role } from "../validation/auth.schemas";
 
 /** O usuário como o banco o guarda — inclui o hash, só para conferência. */
@@ -35,6 +36,8 @@ export class DuplicateEmailError extends Error {
 
 export interface UsersRepository {
   findByEmail(email: string): Promise<UserRecord | undefined>;
+  /** Só confere existência/papel — o hash não sai por aqui. */
+  findById(id: number): Promise<Omit<UserRecord, "passwordHash"> | undefined>;
   /**
    * Devolve o id gerado pelo banco.
    * Lança DuplicateEmailError se o e-mail já existir.
@@ -47,6 +50,16 @@ export class PrismaUsersRepository implements UsersRepository {
     const user = await prisma.user.findUnique({ where: { email } });
     // `role` é String no SQLite; só entra no banco depois do Zod (z.enum),
     // então o cast documenta uma garantia que já existe na entrada.
+    return user ? { ...user, role: user.role as Role } : undefined;
+  }
+
+  async findById(id: number) {
+    const validId = toIntId(id);
+    if (validId === undefined) return undefined;
+    const user = await prisma.user.findUnique({
+      where: { id: validId },
+      select: { id: true, name: true, email: true, role: true },
+    });
     return user ? { ...user, role: user.role as Role } : undefined;
   }
 

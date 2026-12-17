@@ -10,9 +10,9 @@
 import type { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import { getJwtSecret } from "../config";
-import { UnauthorizedError } from "../errors/HttpError";
+import { ForbiddenError, UnauthorizedError } from "../errors/HttpError";
 import type { AuthenticatedUser } from "../services/auth.service";
-import { tokenPayloadSchema } from "../validation/auth.schemas";
+import { type Role, tokenPayloadSchema } from "../validation/auth.schemas";
 
 /**
  * O que o token comprova sobre quem chamou. O tipo mora no service
@@ -77,10 +77,35 @@ export function requireAuth(request: Request, _response: Response, next: NextFun
 }
 
 /* ------------------------------------------------------------
-   TODO AUTH-6 — (parte NÃO guiada da atividade)
+   AUTH-6 — requireRole (autorização por PAPEL: você PODE?)
    ------------------------------------------------------------
-   A Apresentação de Condução para aqui de propósito.
-   Você tem a matriz de permissões e os testes de ataque que
-   precisam passar (requests.http, seção AUTH). Descubra o que
-   falta construir aqui — e onde aplicá-lo.
+   Roda DEPOIS do requireAuth: o crachá já foi conferido, aqui só
+   se olha o papel escrito nele. Papel fora da lista = 403 ("sei
+   quem você é, e você não pode"), nunca 401.
+
+   O que este guarda NÃO resolve: "só quem registrou o atendimento
+   prescreve nele". Isso depende de um DADO (o autor do atendimento),
+   não do crachá — por isso mora no service de prescrições (AUTH-8).
    ------------------------------------------------------------ */
+export function requireRole(...allowed: Role[]) {
+  return (request: Request, _response: Response, next: NextFunction) => {
+    // Sem requireAuth antes = erro de montagem da rota. Falha FECHADA
+    // (401), nunca deixa passar por engano.
+    const user = currentUser(request);
+    if (!allowed.includes(user.role)) {
+      throw new ForbiddenError("Seu papel não permite esta ação.");
+    }
+    next();
+  };
+}
+
+/**
+ * O usuário que o requireAuth anexou. Para controllers de rotas
+ * protegidas: sem ele, a rota foi montada sem o guarda — 401.
+ */
+export function currentUser(request: Request): AuthenticatedUser {
+  if (!request.user) {
+    throw new UnauthorizedError("Autenticação necessária.");
+  }
+  return request.user;
+}
