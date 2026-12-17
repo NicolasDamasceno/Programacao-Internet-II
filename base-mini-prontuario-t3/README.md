@@ -105,7 +105,9 @@ por migration.
 | AUTH-3 | `routes/auth.routes.ts` | `register` · `login` · `me` (+ controller + service) |
 | AUTH-4 | `validation/auth.schemas.ts` | Schemas de registro e login |
 | AUTH-5 | `middlewares/auth.ts` | `requireAuth` — verificação do JWT |
-| AUTH-6/7/8 | *(não guiados)* | A Apresentação de Condução **para antes daqui**. Você tem a matriz de permissões e os testes de ataque — descubra o que falta e onde |
+| AUTH-6 | `middlewares/auth.ts` | `requireRole(...papeis)` — 403 por papel (feito) |
+| AUTH-7 | `routes/*.routes.ts` | Matriz aplicada nas portas: `requireAuth` em todo recurso + `requireRole` onde o papel importa (feito) |
+| AUTH-8 | migration + `services/medications.service.ts` | `encounters.professional_id` + "só quem registrou prescreve" no service (feito) |
 
 **Matriz de permissões** (o contrato da parte não guiada):
 
@@ -121,6 +123,83 @@ por migration.
 > **papel**, é questão de **domínio** — nem admin prescreve, e um
 > profissional não prescreve no atendimento de outro. Middleware nenhum
 > resolve isso sozinho. (`tests/auth.attacks.test.ts`, ATAQUE 6.)
+
+## Entrega — Atividade C (Arquiteturas em Camadas, ORM e Autenticação)
+
+A história está nos commits (`git log -- base-mini-prontuario-t3`) e o
+passo a passo, com evidência colada, está no `IA.md`.
+
+### Nível 1 — Refatorar sem quebrar (ARQ + ORM) ✔
+- **ARQ-1..3:** os ports `PatientsRepository`, `EncountersRepository` e
+  `MedicationsRepository` + adapters. Todo o SQL saiu dos services.
+- **ARQ-4/5:** as 2 violações plantadas caíram. O service de prescrições
+  deixou de receber o `Request` do express; o controller de atendimentos
+  deixou de consultar o banco, e a checagem dele era redundante com
+  `getPatientById`.
+- **ARQ-6:** a régua ganhou `so-repositories-importam-o-driver`, a única
+  mudança no `.dependency-cruiser.cjs`.
+- **ORM-1..5:** `db pull` → `@map`/`@@map` → adapters Prisma atrás das
+  **mesmas** interfaces. O diff em `src/services/` ficou vazio na troca. A
+  baseline de migrations foi feita e o `better-sqlite3` foi aposentado.
+- **Extra (R1):** fechada a corrida da N1. Dois POSTs simultâneos com o mesmo
+  CNS davam 500; agora o `P2002` do UNIQUE é traduzido para o mesmo 409, e
+  `npm run check:n1` prova isso (10 POSTs × 5 rodadas → 1×201 + 9×409).
+
+### Nível 2 — Trilha AUTH completa ✔
+- **AUTH-1..5:** `UnauthorizedError`/`ForbiddenError`; tabela `users` por
+  migration; register/login/me com argon2id + JWT HS256 (payload só com
+  `id`, `name`, `role`); `requireAuth`, que traduz qualquer falha do
+  `jwt.verify` para 401.
+- **AUTH-6:** `requireRole` responde 403 por papel.
+- **AUTH-7:** a matriz aplicada nas rotas. Recepção continua criando paciente
+  (ATAQUE 4).
+- **AUTH-8:** `encounters.professional_id` por migration, e a regra "só quem
+  registrou prescreve" **no service de prescrições**. O middleware só vê o
+  crachá; a regra precisa do autor do atendimento, que é um dado.
+- **Prova:** `npm run gate` verde com 22/22 testes: smoke, os 7 de
+  `auth.attacks` (zero SKIP) e os 5 de `auth.matriz` (as células da matriz
+  que os ataques não cobrem). A1–A7 do `requests.http` conferem. A tela de
+  login acende sozinha e o crachá mostra o papel.
+
+### Pergunta de projeto do AUTH-4 — por que o login não rejeita senha curta com 400?
+Porque o login não é o lugar de aplicar política de senha: é o lugar de
+**conferir credencial**. No registro, o mínimo de 8 caracteres protege o
+usuário, porque senha fraca não entra. No login, a senha já existe. Responder
+400 para "senha curta" e 401 para "senha errada" criaria duas respostas
+diferentes para a mesma pergunta, "essas credenciais valem?", e isso:
+1. **ensina a política ao atacante:** ele descobre o tamanho mínimo e para de
+   gastar tentativas com senhas curtas, o que encolhe o espaço de força bruta;
+2. **abre um caminho que nem confere a credencial:** o 400 sai do Zod antes do
+   argon2, então o tempo de resposta também fica diferente;
+3. **quebra a regra de uma resposta só:** toda falha de login é o mesmo 401
+   "Credenciais inválidas.", com o mesmo tempo. Por isso o e-mail inexistente
+   confere contra um hash fictício.
+
+### Autoavaliação
+**(a) A decisão mais difícil** foi onde colocar "só quem registrou o
+atendimento prescreve". A tentação era resolver no middleware, junto com o
+papel. Mas o middleware só sabe **quem** chamou, não **de quem é** o
+atendimento. A regra precisa de um dado do banco (`professional_id`), então
+mora no service, e o service confere o papel de novo para que "nem admin
+prescreve" não dependa de a rota ter sido montada certa. A consequência que
+assumi: os atendimentos do seed ficam sem autor e ninguém prescreve neles.
+Inventar um autor para dado histórico seria mentir no prontuário.
+
+**(b) Um achado de IA recusado:** na revisão da AUTH, o revisor apontou que o
+atendimento registrado por um admin nunca pode receber prescrição, e sugeriu
+gravar `null` como autor quando quem registra é admin (V2 no `IA.md`).
+Recusei: isso apaga **quem registrou** o atendimento, que é dado de auditoria.
+A matriz diz que o admin registra e não prescreve. Se esse comportamento
+estiver errado, quem muda primeiro é a matriz, não o dado.
+
+**(c) O que eu faria diferente:**
+- Leria o enunciado inteiro antes de qualquer refatoração. Uma reorganização
+  hexagonal feita no mesmo projeto reescreveu a régua, o que a Seção 3 proíbe,
+  e precisou voltar para um branch (`atividade-hexagonal`).
+- Escreveria a prova de concorrência da N1 junto com o teste sequencial, e não
+  depois da revisão adversarial.
+- Fecharia o registro público com papel escolhido pelo cliente (V3) assim que
+  os testes permitissem: hoje qualquer pessoa se cadastra como admin.
 
 ## Escopo fechado de bibliotecas
 
