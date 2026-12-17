@@ -5,7 +5,7 @@ Cada Wrapped gerado fica salvo no banco e ganha um link público.
 
 Atividade prática de Next.js. Programação para Internet II, IFPI, ADS IV, 2026.2.
 
-- **App publicado:** _(preencher após o deploy na Vercel)_
+- **App publicado:** https://github-wrapped-flame.vercel.app
 - **Plano de desenvolvimento e aprendizado por etapa:** [`PLANO.md`](PLANO.md)
 - **Script do banco:** [`supabase/schema.sql`](supabase/schema.sql)
 
@@ -114,3 +114,9 @@ link público da tela "Compartilhar".
   autenticação. É um contador de interesse, não uma métrica auditável.
 - **Usuário chamado `ranking`:** a rota estática `/ranking` tem prioridade
   sobre `/[usuario]`.
+- **Modal depois de reagir, só na Vercel:** logo depois de uma reação, o
+  link "Compartilhar" abre a página inteira em vez do modal. O roteador busca
+  a rota interceptada e cai para uma navegação completa. Sem reagir antes, o
+  modal abre normalmente na Vercel. Com `next start` local, abre como modal
+  mesmo depois de reagir. A causa não foi isolada; o conteúdo aparece certo
+  nos dois casos.
