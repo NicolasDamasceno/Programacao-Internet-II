@@ -1,0 +1,38 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-geist-sans);
+  --font-display: var(--font-space-grotesk);
+}
+
+/* Barra de progresso do player: a largura anima de 0 a 100% em N segundos.
+   O fim da animação (animationend) dispara o avanço automático. */
+@keyframes preencher {
+  from {
+    width: 0%;
+  }
+  to {
+    width: 100%;
+  }
+}
+
+.progresso-ativo {
+  animation-name: preencher;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+@keyframes entrar {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.entrar {
+  animation: entrar 0.5s ease-out both;
+}
