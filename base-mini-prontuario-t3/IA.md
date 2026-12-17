@@ -1112,3 +1112,33 @@ Um registro por tarefa relevante. Evidência é saída de terminal colada, não 
   Script manual de identidade: register 201 / repetido 409 · login 200 com token · senha errada e e-mail inexistente → o mesmo 401 · me 200 · me sem token, com payload adulterado e com assinatura adulterada → 401 (nunca 500).
 - **Revisão adversarial:** pendente.
 - **O que EU decidi:** manter o contrato de erro em vez de copiar o `{ mensagem, codigo }` do texto; tipar o mapa para o `tsc` cobrar; reescrever a régua (as pastas antigas sumiram), sempre mais estrita.
+
+---
+
+## Tarefa: devolver o t3 à arquitetura em camadas (a hexagonal vai para um branch) · Trilha: ARQ · Rota: agente
+- **Ferramenta/modelo:** omp (CLI) · Claude Opus 5.5
+- **O que deu errado:** a refatoração hexagonal da tarefa anterior foi feita **no mesmo projeto da Atividade C**. Ao ler o enunciado (`Atividade-C-topico3-Arch-ORM-Auth.pdf`), apareceu o conflito com a Seção 3, regra 4: "a única mudança permitida na régua é o TODO ARQ-6 (que **adiciona** uma regra)". A hexagonal **reescreveu** o `.dependency-cruiser.cjs`. Além disso, o Nível 1 cobra "nenhum `import { db }` fora de `src/repositories/`", e essa pasta tinha deixado de existir. Era reprovação certa, mesmo com o gate verde.
+- **Correção:**
+  - a versão hexagonal ficou intacta no branch `atividade-hexagonal` (commit `294964e`);
+  - no `main`, `src/`, a régua, `AGENTS.md`, `INVARIANTES.md`, `README.md`, `docs/code_review.md` e `src/repositories/LEIA-ME.md` voltaram ao estado do fim da ORM (`484dfdb`), com o AUTH-1..5 por cima;
+  - saiu `tests/nucleo.test.ts`, que dependia dos caminhos hexagonais;
+  - o histórico não foi reescrito: é um commit novo.
+- **Evidência de pronto:** comparação arquivo a arquivo com `484dfdb`. Só diferem os arquivos do AUTH-1..5:
+  ```
+  DIFF src/errors/HttpError.ts
+  DIFF src/middlewares/auth.ts
+  DIFF src/routes/auth.routes.ts
+  DIFF src/validation/auth.schemas.ts
+  NEW src/config.ts
+  NEW src/controllers/auth.controller.ts
+  NEW src/repositories/users.repository.ts
+  NEW src/services/auth.service.ts
+  ```
+  O gate voltou exatamente ao estado de antes da hexagonal:
+  ```
+  ✔ tipos ok
+  ✔ no dependency violations found (39 modules, 84 dependencies cruised)
+  ✔ smoke 10/10 · ✔ setup · ✔ ATAQUE 4 · ✔ ATAQUE 5
+  ✖ ATAQUE 1, 2, 3, 6   (AUTH-6/7/8, próxima tarefa)
+  ```
+- **O que EU decidi:** a régua é contrato da atividade, não preferência de arquitetura. A hexagonal tem valor, mas como entrega separada (branch), não por cima da Atividade C.

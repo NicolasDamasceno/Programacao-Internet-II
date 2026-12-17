@@ -56,25 +56,23 @@ mini-prontuario-t3/
 ├── CLAUDE.md                ← 2 linhas: aponta para AGENTS + INVARIANTES
 ├── INVARIANTES.md           ← o que nunca pode quebrar (com enforcement)
 ├── gate.sh                  ← o portão: tipos + arquitetura + testes + segredos
-├── .dependency-cruiser.cjs  ← as regras do hexágono, executáveis
+├── .dependency-cruiser.cjs  ← as regras de camada, executáveis
 ├── requests.http            ← testes manuais (inclui os ATAQUES da trilha AUTH)
 ├── database/                ← schema.sql + seed.sql (vira histórico na trilha ORM)
 ├── prisma/                  ← schema.prisma + migrations/ (trilha ORM; ver LEIA-ME)
 ├── docs/
 │   ├── code_review.md       ← roteiro da revisão adversarial
 │   └── adr/0000-template.md ← modelo de ADR (nível 3 da atividade)
-├── src/                     ← Arquitetura Hexagonal (portas e adaptadores)
+├── src/
 │   ├── app.ts               ← montagem (testável) · server.ts só liga
-│   ├── domain/              ← entidades, papéis, DomainError (com `codigo`)   ┐ NÚCLEO:
-│   ├── application/         ← casos de uso (`execute()`) + portas/            ┘ zero npm
-│   ├── infra/               ← adaptadores de SAÍDA: repositorios/ (Prisma),
-│   │                          seguranca/ (argon2, JWT), database.ts
-│   └── presentation/        ← adaptadores de ENTRADA: rotas/ · controllers/ ·
-│                              middlewares/ · schemas/ · erros/ (mapaDeErros)
-│                              + composicao.ts (liga portas a adaptadores)
+│   ├── routes/              ← só roteiam        ┐
+│   ├── controllers/         ← só traduzem HTTP  │ A Regra da
+│   ├── services/            ← decidem           │ Dependência
+│   ├── repositories/        ← ports + adapters  ┘ aponta p/ dentro
+│   ├── errors/ · middlewares/ · validation/
+│   └── database.ts          ← Prisma Client (só repositories o importam)
 ├── tests/
 │   ├── api.smoke.test.ts    ← a definição executável de "sem quebrar"
-│   ├── nucleo.test.ts       ← casos de uso com repositório fake, sem banco
 │   └── auth.attacks.test.ts ← dormem até a trilha AUTH nascer
 └── public/                  ← frontend pronto (fora do escopo das tarefas)
 ```
@@ -85,9 +83,6 @@ Cada `TODO` no código diz **o que** fazer e **por quê** — nunca o código
 pronto. A ordem importa: **ARQ → ORM → AUTH**.
 
 ### Trilha ARQ — Arquitetura (camada Repository)
-*(Concluída. Os caminhos abaixo são do layout em camadas anterior à
-Arquitetura Hexagonal — o código deles vive no histórico do git.)*
-
 | TODO | Onde | Tarefa |
 |---|---|---|
 | ARQ-1 | `services/patients.service.ts` | Interface `PatientsRepository` + adapter SQLite; o SQL sai do service |
@@ -105,11 +100,11 @@ por migration.
 ### Trilha AUTH — identidade e permissão
 | TODO | Onde | Tarefa |
 |---|---|---|
-| AUTH-1 | `domain/DomainError.ts` + `presentation/erros/mapaDeErros.ts` | Erros de identidade com `codigo` → 401 (o 403 nasce junto do AUTH-6) |
+| AUTH-1 | `errors/HttpError.ts` | `UnauthorizedError` (401) e `ForbiddenError` (403) |
 | AUTH-2 | *(migration Prisma)* | Tabela `users` (name, email único, password_hash, role) |
-| AUTH-3 | `presentation/rotas/auth.rotas.ts` | `register` · `login` · `me` (+ `AuthController` + casos de uso em `application/identidade/`) |
-| AUTH-4 | `presentation/schemas/auth.schemas.ts` | Schemas de registro e login |
-| AUTH-5 | `presentation/middlewares/autenticacao.ts` | `exigirAutenticacao` → caso de uso `IdentificarUsuario` → adaptador JWT |
+| AUTH-3 | `routes/auth.routes.ts` | `register` · `login` · `me` (+ controller + service) |
+| AUTH-4 | `validation/auth.schemas.ts` | Schemas de registro e login |
+| AUTH-5 | `middlewares/auth.ts` | `requireAuth` — verificação do JWT |
 | AUTH-6/7/8 | *(não guiados)* | A Apresentação de Condução **para antes daqui**. Você tem a matriz de permissões e os testes de ataque — descubra o que falta e onde |
 
 **Matriz de permissões** (o contrato da parte não guiada):
@@ -140,7 +135,7 @@ e para qualquer agente que trabalhe aqui (está no `AGENTS.md`).
 | `npm run test` falha em tudo | Esqueceu `npm run db:reset` antes |
 | `Missing required environment variable: DATABASE_URL` / 500 em tudo | Falta o `.env` — `cp .env.example .env` e rode `npm run db:reset` |
 | `tsc`: `has no exported member 'Patient'` (de `@prisma/client`) | Client não gerado — rode `npm run db:reset` (ou `npx prisma generate`) |
-| Upload responde 500 em vez de 413 | O tradutor do `LIMIT_FILE_SIZE` no `tratarErroGlobal` foi tocado |
+| Upload responde 500 em vez de 413 | O tradutor do `LIMIT_FILE_SIZE` no errorHandler foi tocado |
 | `mergeParams` — `req.params.id` undefined | Router aninhado sem `{ mergeParams: true }` |
 | `arch` verde "do nada" | Alguém editou `.dependency-cruiser.cjs` — isso reprova a entrega (AGENTS.md § Do-not) |
 | 401 em tudo depois da trilha AUTH | Falta `JWT_SECRET` no `.env` (copie de `.env.example`) |

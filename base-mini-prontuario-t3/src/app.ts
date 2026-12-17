@@ -13,8 +13,11 @@
 // importam o app direto.
 import "dotenv/config";
 import express from "express";
-import { montarApi } from "./presentation/composicao";
-import { tratarErroGlobal } from "./presentation/middlewares/tratarErroGlobal";
+import { patientsRouter } from "./routes/patients.routes";
+import { encountersRouter } from "./routes/encounters.routes";
+import { medicationsRouter } from "./routes/medications.routes";
+import { authRouter } from "./routes/auth.routes";
+import { errorHandler } from "./middlewares/errorHandler";
 
 export const app = express();
 
@@ -29,9 +32,12 @@ app.get("/api/health", (_request, response) => {
   response.json({ status: "ok" });
 });
 
-/* Recursos — a composição (adaptadores + casos de uso) mora em presentation/composicao.ts */
-app.use("/api", montarApi());
+/* Recursos */
+app.use("/api/auth", authRouter);
+app.use("/api/patients", patientsRouter);
+app.use("/api/patients/:id/encounters", encountersRouter);
+app.use("/api/encounters/:encounterId/medications", medicationsRouter);
 
 /* O tratador de erros entra POR ÚLTIMO — depois de todas as rotas.
    Registrado antes, ele nunca vê os erros que nascem depois dele. */
-app.use(tratarErroGlobal);
+app.use(errorHandler);
