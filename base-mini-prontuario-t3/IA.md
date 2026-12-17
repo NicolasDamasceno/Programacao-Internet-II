@@ -896,3 +896,219 @@ Um registro por tarefa relevante. Evidência é saída de terminal colada, não 
   ```
   Não verificado por mim: um clone 100% do zero seguindo o README novo. A base é a prova do revisor (com `.env`, sobe) e o `db:reset` já gera o client (visto na saída do ORM-5).
 - **O que EU decidi:** a triagem acima. Destaques: aceitar mover a conexão para `database.ts` em vez de endurecer a régua; recusar o `postinstall`; e manter visível o meu erro de diagnóstico sobre a origem da corrida.
+
+---
+
+## Tarefa: AUTH-1..5 — identidade (401/403, users, register/login/me, requireAuth) · Trilha: AUTH · Rota: agente
+- **Ferramenta/modelo:** Claude Code (extensão VS Code) · Claude Opus 5.5, em Plan Mode
+- **Tarefa (agente: 4 campos):**
+  ```
+  ## Goal
+  AUTH-1..5: UnauthorizedError/ForbiddenError; tabela users via prisma migrate dev;
+  register/login/me com argon2 + JWT; schemas Zod; middleware requireAuth
+  (aplicado só em GET /api/auth/me nesta tarefa).
+
+  ## Context
+  @src/errors/HttpError.ts @src/middlewares/auth.ts @src/routes/auth.routes.ts
+  @src/validation/auth.schemas.ts @tests/auth.attacks.test.ts @requests.http (AUTH)
+  @prisma/schema.prisma @src/repositories/patients.repository.ts (padrão port/adapter)
+  @INVARIANTES.md (OP-1, OP-2)
+
+  ## Constraints
+  Sem libs novas (argon2, jsonwebtoken, zod já instalados). Schema só muda por
+  `prisma migrate dev` (OP-1). JWT_SECRET só do .env (OP-2). Senha em texto puro
+  nunca toca o banco nem a resposta. Payload do JWT: só id, name, role.
+  Login nunca revela qual campo errou. Prisma só em src/repositories (régua).
+  Fora de escopo: matriz de permissões nos recursos (AUTH-6/7/8), tests/, public/,
+  gate.sh, régua.
+
+  ## Done when
+  npm run check e npm run arch verdes;
+  tests/api.smoke.test.ts: 10/10;
+  tests/auth.attacks.test.ts: setup, ATAQUE 4 e ATAQUE 5 verdes (acordados, sem SKIP);
+    ATAQUES 1, 2, 3, 6 vermelhos (esperado — parte não guiada);
+  script manual: register 201 (sem password/passwordHash na resposta), register
+    repetido 409, login 200 {token, user}, me com token 200, me sem token 401,
+    me com token adulterado 401; senha no banco é hash argon2 ($argon2id$...).
+  ```
+- **Plano editado?** Decisões tomadas no planejamento:
+  1. **Divisão da trilha em duas tarefas:** esta (guiada) não aplica a matriz nos recursos. Consequência planejada: quando o login nasce, os ataques acordam e o **gate fica vermelho** até a parte sem guia, com os 4 ataques que dependem dela. O Done when nomeia quais passam e quais falham.
+  2. **Contradição identificada:** o teste de fumaça 7 (`POST encounter` sem token → 201) e o ATAQUE 1 (a mesma requisição → 401) não podem passar juntos. O cabeçalho do teste de fumaça diz que ele é intocável "durante as trilhas ARQ e ORM". Fica para a parte sem guia.
+  3. **Registro público aceita os 3 papéis (decisão minha):** segue o contrato do AUTH-4. **Risco aceito e documentado:** qualquer um pode se cadastrar como `admin`. Em produção, o registro seria fechado e só um admin criaria usuários. Isso não dá para fazer aqui sem quebrar o setup dos testes de ataque, que se registram sem token. Pela matriz, o admin não prescreve, o que limita o estrago.
+  4. `AuthenticatedUser` mora no **service** de auth (e é reexportado pelo middleware): services não podem importar middlewares (a régua vale também para `import type`), e a regra de domínio da parte sem guia vai precisar desse tipo.
+  5. `src/config.ts`: `getJwtSecret()` é o único lugar que lê o segredo. Quem assina e quem verifica usam a mesma função, e não há fallback hardcoded (OP-2).
+  6. **Defesas além do pedido:** `algorithms: ["HS256"]` fixo no verify (fecha o ataque `alg: none`); `tokenPayloadSchema` (Zod) valida o payload, para não confiar cegamente em `jwt.verify`; **hash fictício** no login de e-mail inexistente (o tempo de resposta não revela quais e-mails existem).
+- **O que deu errado (2 coisas, ambas pegas antes do commit):**
+  1. **Bug no arquivo de testes do professor: os ataques nunca acordavam.** Com o login implementado, a suíte seguia `# skipped 7`, embora a sonda respondesse 400 (não 404):
+     ```
+     sonda POST /api/auth/login {} -> 400 {"error":{"message":"Dados inválidos no corpo da requisição.",...}}
+     ```
+     Causa: `quandoAuthExistir` calculava `skip: !authPronta` no **registro** do teste, e o `authPronta` só vira `true` no `before()` **assíncrono**, que roda depois. Minha primeira reprodução (com `before` síncrono) **não** reproduziu, o que contradizia a hipótese. Repeti com `before` assíncrono, como no teste real:
+     ```
+     # before() async terminou: pronta = true
+     ok 1 - A: skip calculado no registro # SKIP ainda não pronta
+     ok 2 - B: skip decidido dentro do teste
+     # pass 1
+     # skipped 1
+     ```
+     **Decisão minha:** corrigir **só o acordador** (`quandoAuthExistir` passa a decidir o skip dentro do teste, com `t.skip()`). Nenhuma asserção, ataque ou credencial mudou:
+     ```
+     $ git diff -U0 -- tests/
+     -  test(name, { skip: !authPronta ? "trilha AUTH ainda não implementada" : false }, fn);
+     +  // Skip decidido na EXECUÇÃO do teste, não no registro: o before()
+     +  // assíncrono só descobre se o login existe DEPOIS que os testes foram
+     +  // registrados — calculado no registro, `authPronta` era sempre false
+     +  // e os ataques nunca acordavam. Nenhuma asserção mudou (ver IA.md).
+     +  test(name, async (t) => {
+     +    if (!authPronta) return t.skip("trilha AUTH ainda não implementada");
+     +    await fn();
+     +  });
+     ```
+     Sem essa correção, o Done when do Nível 2 ("7/7, zero SKIP") seria impossível. **A avisar o professor.**
+  2. **O meu `requireAuth` devolvia 500 para o token adulterado do ATAQUE 2.** O script manual pegou:
+     ```
+     [erro não tratado] SyntaxError: Expected ',' or '}' after property value in JSON at position 84
+         at Object.jwsDecode [as decode] (...node_modules\jws\lib\verify-stream.js:71:20)
+         at requireAuth (...src\middlewares\auth.ts:53:19)
+     A4 GET /me token ADULTERADO                    -> 500 {"error":{"message":"Erro interno do servidor.",...}}
+     ```
+     Trocar os 2 últimos caracteres do payload por `AA` deixa o JSON inválido, e o `jsonwebtoken` lança um `SyntaxError` comum, não um `JsonWebTokenError`. O meu `catch` só traduzia os erros "conhecidos" do JWT. É a "Dica de ouro" do slide, e eu caí nela por filtrar demais. Correção: o segredo é lido **fora** do `try` (ausente = bug de configuração, 500), e **qualquer** falha do `verify` vira 401.
+- **Evidência de pronto:**
+  ```
+  $ npx prisma migrate dev --name create-users
+  Applying migration `20261014124718_create_users`
+  Your database is now in sync with your schema.
+  ✔ Generated Prisma Client (v6.19.3) to .\node_modules\@prisma\client
+  exit=0
+  $ find prisma/migrations -type f
+  prisma/migrations/0_init/migration.sql
+  prisma/migrations/20261014124718_create_users/migration.sql
+  prisma/migrations/migration_lock.toml        ← nasceu aqui (O5 da revisão ORM)
+  ```
+  O `migrate dev` **não pediu reset**, o que prova que a baseline do ORM-5 estava correta.
+  ```
+  $ npx tsx scratchpad/auth-manual.mts   (app real, porta efêmera — depois da correção)
+  A1 register profissional                       -> 201 {"id":2,"name":"Dra. Manual","email":"manual.…@teste.local","role":"profissional"}
+     register repetido                           -> 409 {"error":{"message":"Já existe um usuário com este e-mail.",...}}
+     register senha curta (7)                    -> 400 {"error":{"message":"Dados inválidos no corpo da requisição.",...[{"field":"password",
+  A2 login correto                               -> 200 {"token":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.…
+     payload do JWT (decodificado, legível): {"id":2,"name":"Dra. Manual","role":"profissional","iat":1791982263,"exp":1791983163}
+     GET /me com token                           -> 200 {"id":2,"name":"Dra. Manual","role":"profissional"}
+     GET /me sem token                           -> 401 {"error":{"message":"Autenticação necessária.",...}}
+     GET /me 'Basic xyz'                         -> 401 {"error":{"message":"Autenticação necessária.",...}}
+  A4 GET /me token ADULTERADO                    -> 401 {"error":{"message":"Token inválido.",...}}
+     GET /me token alg:none (role admin)         -> 401 {"error":{"message":"Token inválido.",...}}
+  A7 GET /me token EXPIRADO                      -> 401 {"error":{"message":"Sessão expirada. Faça login novamente.",...}}
+  A6 login senha errada                          -> 401 {"error":{"message":"Credenciais inválidas.",...}}
+     login e-mail inexistente                    -> 401 {"error":{"message":"Credenciais inválidas.",...}}
+     login senha curta '1'                       -> 401 {"error":{"message":"Credenciais inválidas.",...}}
+     tempo médio login: e-mail EXISTE 82 ms | e-mail NÃO existe 91 ms
+     no banco: password_hash = $argon2id$v=19$m=65536,t=3,p=4… | contém a senha em texto? false
+  linhas '[erro não tratado]': 0
+  ```
+  ```
+  $ npx tsx --test tests/auth.attacks.test.ts   (depois do acordador)
+  ok 1 - setup: register dos dois papéis funciona (201 ou 409 se já existem)
+  not ok 2 - ATAQUE 1 — sem token: POST encounter -> 401          expected: 401  actual: 201
+  not ok 3 - ATAQUE 2 — token ADULTERADO: assinatura invalida -> 401  expected: 401  actual: 201
+  not ok 4 - ATAQUE 3 — papel errado: recepcao tenta prescrever -> 403   expected: 403  actual: 201
+  ok 5 - ATAQUE 4 — recepcao consegue o que a matriz permite: criar paciente -> 201
+  ok 6 - ATAQUE 5 — login com senha errada -> 401 SEM revelar qual campo errou
+  not ok 7 - ATAQUE 6 — regra de domínio: profissional B não prescreve no atendimento do profissional A   expected: 403  actual: 201
+  # pass 3
+  # fail 4
+  # skipped 0
+
+  $ npm run gate   (cores removidas; filtrado)
+  ✔ tipos ok
+  ✔ no dependency violations found (39 modules, 84 dependencies cruised)
+  ✔ regras de dependência respeitadas
+  # tests 17
+  # pass 13
+  # fail 4
+  # skipped 0
+  ✘ testes falharam
+  GATE VERMELHO ✘ — 1 checagem(ns) falhando. Não entregue assim.
+  EXIT=1
+  ```
+  **Vermelho esperado e planejado:** os 4 ataques que falham dependem da parte sem guia (as rotas de recurso ainda estão abertas: `actual: 201`). Os testes de fumaça seguem 10/10.
+- **Resposta à pergunta do AUTH-4** (também vai para o README): o **registro** valida tamanho mínimo porque ali a regra protege o usuário (senha fraca não entra no sistema). No **login** a senha já existe, e qualquer resposta diferente de "credenciais inválidas" vira informação para o atacante. Um 400 para "senha curta" ao lado do 401 para "senha errada" revelaria a política de senhas (o atacante para de testar senhas curtas) e criaria um caminho que responde sem nunca conferir credenciais. No login, toda falha de credencial tem **uma resposta só**: 401 "Credenciais inválidas.". Pelo mesmo motivo, e-mail inexistente e senha errada recebem a mesma mensagem e o mesmo tempo de resposta.
+- **Revisão adversarial:** prevista ao fim da trilha AUTH.
+- **O que EU decidi:**
+  - Registro público com os 3 papéis, com o risco documentado.
+  - Corrigir só o acordador dos testes de ataque, sem tocar em nenhuma asserção, e avisar o professor.
+
+---
+
+## Tarefa: Atividade 1 — Arquitetura Hexagonal (portas e adaptadores) · Trilha: HEX · Rota: agente
+- **Ferramenta/modelo:** omp (CLI) · Claude Opus 5.5
+- **Base:** "Arquitetura Hexagonal" (Rafael Miguel, Chronicles of a Pragmatic Programmer) e "Arquitetura Hexagonal na era dos agentes" (Prof. Rogério Silva, artifact da disciplina).
+- **Tarefa (agente: 4 campos):**
+  ```
+  ## Goal
+  Reorganizar src/ nos papéis do hexágono: domain/ (entidades, papéis,
+  DomainError com `codigo`), application/<contexto>/ (1 caso de uso = 1 classe
+  com execute(); portas/ de saída), infra/ (adaptadores de saída: Prisma,
+  argon2, JWT), presentation/ (rotas finas, controllers com arrow function,
+  validar(schema), tratarErroGlobal + mapaDeErros, composicao.ts).
+
+  ## Context
+  @AGENTS.md @INVARIANTES.md @.dependency-cruiser.cjs @src/ (camadas atuais)
+  Os dois textos acima (estrutura de pastas, CQS de método único, mapaDeErros).
+
+  ## Constraints
+  Contrato da API intocado: mesmas rotas, mesmos payloads, erro continua
+  { error: { message, statusCode, details } } (o frontend depende dele).
+  Sem libs novas, sem framework de DI. Schema/migrations intocados.
+  Régua reescrita para os novos papéis — só mais estrita, nunca mais frouxa.
+  tests/api.smoke.test.ts e tests/auth.attacks.test.ts intocados.
+
+  ## Done when
+  tsc e arch verdes; mesmos resultados de teste de antes da mudança
+  (smoke 10/10; ataques: setup, 4 e 5 verdes; 1, 2, 3, 6 vermelhos = AUTH-6/7/8);
+  check:n1 verde; cada regra nova da régua comprovadamente morde.
+  ```
+- **Decisões:**
+  1. **Nomes:** papéis do hexágono e casos de uso em português, no infinitivo (`RegistrarPaciente`, `PrescreverMedicamento`, `AutenticarUsuario`), como no texto do professor. **Campos** de entidade continuam em inglês (`name`, `nationalId`...): são o contrato público da API e do frontend.
+  2. **Contrato de erro mantido.** O texto usa `{ mensagem, codigo }`, mas mudar o corpo de erro é mudança de contrato público (exige aprovação humana, AGENTS.md). O `codigo` vive no domínio; a resposta HTTP não mudou.
+  3. **`mapaDeErros` tipado por `Record<CodigoDeErro, number>`:** erro de domínio novo sem linha no mapa deixa o `tsc` vermelho. O enforcement subiu de "lembre-se" para teste (camada 2). Por isso não há `STATUS_PADRAO`.
+  4. **Identidade também atrás de portas:** `CifradorDeSenhas` (argon2) e `ServicoDeTokens` (JWT) em `application/identidade/portas/`. O middleware `exigirAutenticacao` chama o caso de uso `IdentificarUsuario` e não conhece `jsonwebtoken` nem o segredo. Defesas mantidas: `algorithms: ["HS256"]`, payload validado por Zod (agora dentro do adaptador), hash fictício no login de e-mail inexistente (agora no caso de uso), `JWT_SECRET` ausente → 500 e não 401.
+  5. **Erro de domínio vs. erro de borda:** regra de negócio → `DomainError` + `codigo`; forma da requisição (arquivo ausente, mimetype, header `Authorization` faltando) → `HttpError` de `presentation/erros/`. `ForbiddenError` (403) saiu porque ninguém o usava; ele volta como `DomainError` + linha no mapa quando o AUTH-6 nascer.
+  6. **Régua reescrita** (`.dependency-cruiser.cjs`): as pastas antigas não existem mais, então as regras antigas não protegeriam nada. 6 regras novas: `dominio-nao-depende-de-ninguem` (nem pacote npm), `aplicacao-so-conhece-o-dominio` (nem pacote npm), `infra-nao-conhece-a-web`, `entrada-nao-conhece-a-saida` (só `composicao.ts` instancia adaptadores), `rotas-so-ligam-fios`, `so-repositorios-importam-o-driver` (a do ARQ-6, nos caminhos novos).
+  7. **Teste do núcleo sem banco** (`tests/nucleo.test.ts`): `RegistrarPaciente` com repositório fake em memória. É a promessa do hexágono cobrada pelo gate.
+- **Mudança de comportamento (só em caminho inalcançável):** "inseri e não achei" em paciente/encontro passou de 404 para 500 (`Error` comum), igual ao que o ARQ-3 já fazia em prescrição. Falha do servidor não é culpa do cliente.
+- **Evidência de pronto:**
+  ```
+  ▶ 1/4 Tipos (tsc --noEmit)
+  ✔ tipos ok
+  ▶ 2/4 Arquitetura (dependency-cruiser)
+  ✔ no dependency violations found (62 modules, 168 dependencies cruised)
+  ▶ 3/4 Testes de API
+  ✔ (smoke 10/10) · ✔ setup · ✔ ATAQUE 4 · ✔ ATAQUE 5 · ✔ N1 núcleo ×2
+  ✖ ATAQUE 1, 2, 3, 6   ← os mesmos 4 de antes da mudança (AUTH-6/7/8, parte não guiada)
+  ▶ 4/4 Segredos (gitleaks)
+  ⚠ gitleaks não instalado — checagem pulada
+  ```
+  A régua morde. Uma violação plantada em cada camada, depois removida:
+  ```
+  error dominio-nao-depende-de-ninguem: src/domain/_x.ts → node_modules/zod/index.cjs
+  error aplicacao-so-conhece-o-dominio: src/application/_x.ts → src/infra/repositorios/ids.ts
+  error aplicacao-so-conhece-o-dominio: src/application/_x.ts → node_modules/express/index.js
+  error infra-nao-conhece-a-web: src/infra/_x.ts → node_modules/express/index.js
+  error entrada-nao-conhece-a-saida: src/presentation/controllers/_x.ts → src/infra/seguranca/CifradorArgon2.ts
+  error rotas-so-ligam-fios: src/presentation/rotas/_x.ts → src/application/UseCase.ts
+  error so-repositorios-importam-o-driver: src/domain/_x.ts → src/infra/database.ts
+  x 10 dependency violations
+  ```
+  O teste do núcleo falha quando a checagem é revertida (removi a checagem de `buscarPorCns` e depois restaurei):
+  ```
+  ✖ N1 — RegistrarPaciente com CNS já cadastrado lança CnsDuplicadoError e não grava
+  ```
+  O mapa cobra o código novo (acrescentei `"NOVO_ERRO"` em `CodigoDeErro` e depois removi):
+  ```
+  src/presentation/erros/mapaDeErros.ts(10,14): error TS2741: Property 'NOVO_ERRO' is missing in type ...
+  ```
+  `npm run check:n1`: `N1 OK ✔ — 1×201 + 9×409 em todas as rodadas`.
+  Script manual de identidade: register 201 / repetido 409 · login 200 com token · senha errada e e-mail inexistente → o mesmo 401 · me 200 · me sem token, com payload adulterado e com assinatura adulterada → 401 (nunca 500).
+- **Revisão adversarial:** pendente.
+- **O que EU decidi:** manter o contrato de erro em vez de copiar o `{ mensagem, codigo }` do texto; tipar o mapa para o `tsc` cobrar; reescrever a régua (as pastas antigas sumiram), sempre mais estrita.

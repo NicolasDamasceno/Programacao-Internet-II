@@ -20,24 +20,46 @@ Frontend vanilla em `public/` — **fora do escopo de qualquer tarefa**.
 - `npm run gate` — tudo acima na ordem. **É o "Done when" padrão.**
 - Teste manual: `requests.http` (extensão REST Client)
 
-## Layout e a Regra da Dependência
-- `src/routes/` só roteia → importa apenas controllers/middlewares
-- `src/controllers/` traduz HTTP↔domínio → importa apenas services
-- `src/services/` decide → **ZERO imports de express e de rotas/controllers/middlewares**
-- `src/repositories/` (trilha ARQ) → único lugar que importa `src/database`/Prisma
-- `src/errors/`, `src/validation/`, `src/middlewares/` — utilitários de borda
+## Layout (Arquitetura Hexagonal) e a Regra da Dependência
+- `src/domain/` entidades, papéis, erros de domínio →
+  **ZERO imports** (nem de outra camada, nem de pacote npm)
+- `src/application/<contexto>/` casos de uso (1 classe = 1 operação,
+  único método `execute()`) + `portas/` (interfaces de saída) →
+  importa só `domain/`, **nenhum pacote npm**
+- `src/infra/` ADAPTADORES de saída: `repositorios/` (Prisma),
+  `seguranca/` (argon2, JWT). `infra/database.ts` = conexão; só
+  `infra/repositorios/` a importa
+- `src/presentation/` ADAPTADORES de entrada: `rotas/` (só ligam
+  fios), `controllers/`, `middlewares/`, `schemas/` (Zod), `erros/`
+- `src/presentation/composicao.ts` — raiz de composição: o ÚNICO
+  arquivo fora de infra/ que instancia adaptadores
 As regras acima são EXECUTÁVEIS: `.dependency-cruiser.cjs`.
 
 ## Convenções que divergem do padrão
+- Caso de uso no infinitivo do domínio: `RegistrarPaciente`,
+  `ObterPaciente`, `PrescreverMedicamento`. Antes de criar um,
+  copie a forma de um irmão em `application/pacientes/`.
+- Toda dependência externa de caso de uso é uma porta (interface)
+  em `application/<contexto>/portas/`, injetada pelo construtor.
+- Controller é classe; método de rota é arrow function de campo
+  (`metodo = async (req, res) => {...}`) — nunca `.bind(this)`.
+  Sem try/catch: o Express 5 leva o erro ao `tratarErroGlobal`.
+- Rota só faz `validar(schema) → controller.metodo`.
+- Erro de regra = classe em `domain/DomainError.ts` com `codigo`
+  (string), nunca status HTTP. O status mora em
+  `presentation/erros/mapaDeErros.ts` (o `tsc` cobra a linha).
+  Erro de forma da requisição (arquivo ausente, header faltando)
+  = `HttpError` de `presentation/erros/`.
+- Todo erro sai por `presentation/middlewares/tratarErroGlobal.ts`
+  no contrato `{ error: { message, statusCode, details } }`.
+  Nenhum `res.status().json({ error })` manual fora dele, e
+  nenhum `instanceof` novo lá dentro — linha nova no mapa.
 - Banco fala `snake_case`; API fala `camelCase`. A tradução mora
-  no repository/service — formato interno nunca vaza na resposta.
-- Todo erro sai por `middlewares/errorHandler.ts` no contrato
-  `{ error: { message, statusCode, details } }`. Nenhum
-  `res.status().json({ error })` manual fora dele.
+  no adaptador de `infra/repositorios/` — nunca vaza para cima.
 - SQL sempre parametrizado (`?`). Concatenação de string em query
   é defeito, não estilo.
-- Validação de corpo: Zod via `validate(schema)` na rota — nunca
-  dentro do controller.
+- Teste de caso de uso usa repositório FAKE (porta em memória),
+  nunca banco — ver `tests/nucleo.test.ts`.
 
 ## Escopo fechado de bibliotecas (vale para você também)
 Permitidas nesta etapa: `express`, `better-sqlite3`, `zod`,

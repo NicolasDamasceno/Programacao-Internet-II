@@ -55,3 +55,16 @@ model MedicationRequest {
   @@index([encounterId], map: "idx_medreq_encounter")
   @@map("medication_requests")
 }
+
+// AUTH-2 — a primeira mudança de esquema por migration (OP-1).
+// `passwordHash`: o nome já é a promessa — senha em texto puro nunca
+// toca o banco (o argon2 roda no service ANTES do INSERT).
+model User {
+  id           Int    @id @default(autoincrement())
+  name         String
+  email        String @unique
+  passwordHash String @map("password_hash")
+  role         String // admin | profissional | recepcao (validado pelo Zod na entrada)
+
+  @@map("users")
+}

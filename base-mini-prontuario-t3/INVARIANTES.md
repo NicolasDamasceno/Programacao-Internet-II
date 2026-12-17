@@ -11,18 +11,18 @@ Regra de promoção: violou 1× → reescreva a entrada mais clara;
 ---
 
 ## A1 — Direção de dependência
-- **Invariante:** dependências apontam para dentro. Rotas → controllers → services → repositories. Services não conhecem a web (express); só repositories conhecem o driver do banco.
-- **Caminho seguro:** precisa de algo de outra camada? Receba pela interface (port), nunca importando a implementação de fora para dentro.
-- **Enforcement:** `npm run arch` (dependency-cruiser) — **camada 2 (teste)**, rodando dentro do `gate.sh`. *Estado atual: VERDE — a trilha ARQ zerou as 2 violações plantadas (ARQ-4/5) e o ARQ-6 acrescentou a regra `so-repositories-importam-o-driver`.*
+- **Invariante:** dependências apontam para dentro do hexágono. `domain/` não importa de `application/`, `infra/` nem `presentation/` (nem pacote npm algum); `application/` só conhece `domain/`; `infra/` não conhece a web; `presentation/` só conhece `infra/` pela raiz de composição (`composicao.ts`); só `infra/repositorios/` conhece o driver do banco.
+- **Caminho seguro:** precisa de algo externo no núcleo? Declare uma interface (porta) em `application/<contexto>/portas/`, implemente o adaptador em `infra/` e ligue os dois em `presentation/composicao.ts`.
+- **Enforcement:** `npm run arch` (dependency-cruiser, regras `dominio-nao-depende-de-ninguem`, `aplicacao-so-conhece-o-dominio`, `infra-nao-conhece-a-web`, `entrada-nao-conhece-a-saida`, `rotas-so-ligam-fios`, `so-repositorios-importam-o-driver`) — **camada 2 (teste)**, dentro do `gate.sh`. *Estado atual: VERDE.* A promessa do hexágono também é cobrada: `tests/nucleo.test.ts` roda `RegistrarPaciente` com repositório fake, sem banco.
 
 ## N1 — CNS único
 - **Invariante:** dois pacientes jamais compartilham `national_id`. Tentativa de duplicar responde `409`, nunca `500`.
-- **Caminho seguro:** a checagem mora no service/repository de Patient (e no `UNIQUE` do banco como última linha de defesa). Honestidade técnica: entre o SELECT e o INSERT existe uma janela de corrida — o `UNIQUE` é quem fecha a porta de verdade. Quando ele fecha, o adapter traduz a violação (`P2002` no Prisma) para `DuplicateNationalIdError` (erro do port) e o service responde o mesmo `409`.
-- **Enforcement:** teste `tests/api.smoke.test.ts` ("CNS duplicado → 409") — **camada 2**, dentro do gate — cobre só o caso SEQUENCIAL. A concorrência é coberta por `npm run check:n1` (`scripts/corrida-n1.ts`: 10 POSTs simultâneos × 5 rodadas → 1×201 + 9×409) — **camada 1** (roda à mão), candidata a subir para o gate.
+- **Caminho seguro:** a checagem mora no caso de uso `RegistrarPaciente` (e no `UNIQUE` do banco como última linha de defesa). Nunca insira paciente direto pelo repositório fora do caso de uso. Honestidade técnica: entre o SELECT e o INSERT existe uma janela de corrida — o `UNIQUE` é quem fecha a porta de verdade. Quando ele fecha, o adaptador traduz a violação (`P2002` no Prisma) para o mesmo `CnsDuplicadoError` do domínio, e o `mapaDeErros` responde `409`.
+- **Enforcement:** `tests/nucleo.test.ts` (núcleo isolado: falha se a checagem do caso de uso for removida) e `tests/api.smoke.test.ts` ("CNS duplicado → 409", ponta a ponta) — **camada 2**, dentro do gate — cobrem o caso SEQUENCIAL. A concorrência é coberta por `npm run check:n1` (`scripts/corrida-n1.ts`: 10 POSTs simultâneos × 5 rodadas → 1×201 + 9×409) — **camada 1** (roda à mão), candidata a subir para o gate.
 
 ## N2 — Prescrição exige papel autorizado
 - **Invariante:** `POST /api/encounters/:id/medications` só com papel `profissional` (e a regra fina de domínio da trilha AUTH: só quem registrou o atendimento prescreve nele). `recepcao` recebe `403`; sem token, `401`.
-- **Caminho seguro:** o *quem é você* fica no middleware (adapter de entrada); a regra fina fica no service — jamais espalhada em rotas.
+- **Caminho seguro:** o *quem é você* fica no middleware (adaptador de entrada); a regra fina fica no caso de uso (`PrescreverMedicamento`) — jamais espalhada em rotas.
 - **Enforcement:** hoje **camada 1 (advisório)** — sobe para camada 2 quando a trilha AUTH existir: `tests/auth.attacks.test.ts` liga sozinho e o gate passa a cobrar os 401/403.
 
 ## OP1 — Esquema só muda por migration

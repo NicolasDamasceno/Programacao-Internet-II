@@ -1,0 +1,20 @@
+/**
+ * Configuração de autenticação lida do ambiente (.env — invariante OP-2).
+ * Um único lugar para ler o segredo: quem ASSINA e quem CONFERE o
+ * token usam a mesma função.
+ */
+
+export function getJwtSecret(): string {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    // Sem fallback hardcoded, de propósito: segredo no código é
+    // reprovação (OP-2). Falha alto — vira 500 + log.
+    throw new Error("JWT_SECRET ausente no ambiente — copie .env.example para .env.");
+  }
+  return secret;
+}
+
+/** Validade do token, ex.: "15m", "5s" (o A7 do requests.http usa 5s). */
+export function getJwtExpiresIn(): string {
+  return process.env.JWT_EXPIRES_IN ?? "15m";
+}

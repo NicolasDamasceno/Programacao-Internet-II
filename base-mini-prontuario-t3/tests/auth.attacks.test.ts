@@ -48,7 +48,14 @@ before(async () => {
 after(() => server.close());
 
 function quandoAuthExistir(name: string, fn: () => Promise<void>) {
-  test(name, { skip: !authPronta ? "trilha AUTH ainda não implementada" : false }, fn);
+  // Skip decidido na EXECUÇÃO do teste, não no registro: o before()
+  // assíncrono só descobre se o login existe DEPOIS que os testes foram
+  // registrados — calculado no registro, `authPronta` era sempre false
+  // e os ataques nunca acordavam. Nenhuma asserção mudou (ver IA.md).
+  test(name, async (t) => {
+    if (!authPronta) return t.skip("trilha AUTH ainda não implementada");
+    await fn();
+  });
 }
 
 async function login(credentials: { email: string; password: string }): Promise<string> {

@@ -1,59 +1,74 @@
 /**
  * ============================================================
- * As regras de arquitetura, EXECUTÁVEIS.
+ * As regras do hexágono, EXECUTÁVEIS.
  * ------------------------------------------------------------
- * Este arquivo é a camada 2 da escada de enforcement do
- * INVARIANTES.md: a regra deixou de ser texto (advisório) e
- * virou teste. Rode:  npm run arch
+ * Camada 2 da escada de enforcement do INVARIANTES.md (A1): a
+ * direção de dependência deixou de ser texto e virou teste.
+ * Rode:  npm run arch
  *
- * O projeto chega com o arch VERMELHO de propósito: existem
- * 2 violações plantadas da Regra da Dependência. Encontrá-las
- * (Encontro 1) e corrigi-las (trilha ARQ) faz parte do curso.
+ *   domain/        <- application/ <- infra/        (adaptadores de saída)
+ *                                  <- presentation/ (adaptadores de entrada)
  *
- * TODO ARQ-6 — a régua também evolui: quando os repositories
- * existirem, acrescente aqui a 4ª regra —
- *   "so-repositories-importam-o-driver": error para
- *   from ^src/(?!repositories) com to ^src/database ou @prisma.
- * Hoje ela não existe porque o SQL nos services é o estado
- * DOCUMENTADO de chegada — regra que sempre grita vira ruído.
+ * As setas só apontam para DENTRO. O núcleo (domain + application)
+ * não importa nenhum pacote npm: nem express, nem Prisma, nem zod,
+ * nem argon2/jsonwebtoken. Tecnologia é detalhe de adaptador.
+ *
+ * Histórico: na trilha ARQ estas regras vigiavam routes/controllers/
+ * services/repositories. A Atividade "Arquitetura Hexagonal" trocou
+ * as pastas pelos papéis do hexágono e as regras acompanharam —
+ * mais estritas, nunca mais frouxas (ver IA.md).
  * ============================================================
  */
 module.exports = {
   forbidden: [
     {
-      name: "rotas-so-conhecem-controllers",
+      name: "dominio-nao-depende-de-ninguem",
       comment:
-        "Uma rota roteia. Se ela importa service ou banco, a fronteira Route/Controller vazou.",
+        "domain/ é o centro do hexágono: não importa de application/, infra/, presentation/ nem de pacote npm algum. Precisa de algo externo? Declare uma porta em application/<contexto>/portas/ e implemente em infra/.",
       severity: "error",
-      from: { path: "^src/routes" },
-      to: { path: "^src/(services|repositories|database)" },
+      from: { path: "^src/domain" },
+      to: { path: "^src/(?!domain)|^node_modules" },
     },
     {
-      name: "controllers-nao-tocam-o-banco",
+      name: "aplicacao-so-conhece-o-dominio",
       comment:
-        "Controller traduz HTTP <-> domínio. Acesso a dados é papel do service (e, depois da trilha ARQ, do repository).",
+        "Casos de uso e portas conhecem só o domínio. Importar infra/ ou presentation/ (ou express, Prisma, zod, argon2...) é pular a porta e acoplar o núcleo a uma tecnologia.",
       severity: "error",
-      from: { path: "^src/controllers" },
-      to: { path: "^src/(database|repositories)|^node_modules/(better-sqlite3|@prisma)" },
+      from: { path: "^src/application" },
+      to: { path: "^src/(infra|presentation|app\\.ts|server\\.ts)|^node_modules" },
     },
     {
-      name: "services-nao-conhecem-a-web",
+      name: "infra-nao-conhece-a-web",
       comment:
-        "A Regra da Dependência: o domínio não sabe que a web existe. Service que importa express (ou middleware/controller/rota) inverteu a seta — mesmo que seja 'só um tipo'.",
+        "Adaptador de saída implementa porta; não sabe que existe HTTP. Nada de presentation/, express ou multer em infra/.",
       severity: "error",
-      from: { path: "^src/services" },
-      to: { path: "^src/(controllers|routes|middlewares)|^node_modules/(express|multer)" },
+      from: { path: "^src/infra" },
+      to: { path: "^src/(presentation|app\\.ts|server\\.ts)|^node_modules/(express|multer)" },
     },
     {
-      // ARQ-6: a regra nasce DEPOIS da camada — com os repositories
-      // existindo, ela passa no primeiro dia e grita na primeira recaída.
-      name: "so-repositories-importam-o-driver",
+      name: "entrada-nao-conhece-a-saida",
       comment:
-        "Acesso a dados mora em src/repositories. Qualquer outra camada que importe a conexão (src/database), o driver (better-sqlite3) ou o Prisma Client pulou o port e acoplou-se ao motor de persistência.",
+        "Adaptador de entrada fala com o núcleo pelos casos de uso. Só composicao.ts (a raiz de composição) pode instanciar adaptadores de infra/.",
       severity: "error",
-      // src/database.ts é a própria conexão: ele PRECISA importar o driver.
-      from: { path: "^src/(?!repositories)", pathNot: "^src/database\\.ts$" },
-      to: { path: "^src/database|^node_modules/(better-sqlite3|@prisma|\\.prisma)" },
+      from: { path: "^src/presentation", pathNot: "^src/presentation/composicao\\.ts$" },
+      to: { path: "^src/infra|^node_modules/(@prisma|\\.prisma|better-sqlite3|argon2|jsonwebtoken)" },
+    },
+    {
+      name: "rotas-so-ligam-fios",
+      comment:
+        "Uma rota declara método + caminho + validar(schema) + controller. Se ela importa caso de uso ou domínio, lógica está se escondendo na rota.",
+      severity: "error",
+      from: { path: "^src/presentation/rotas" },
+      to: { path: "^src/(application|domain|infra)" },
+    },
+    {
+      name: "so-repositorios-importam-o-driver",
+      comment:
+        "Acesso a dados mora em src/infra/repositorios. Qualquer outro arquivo que importe a conexão (src/infra/database), o driver ou o Prisma Client pulou a porta e acoplou-se ao motor de persistência.",
+      severity: "error",
+      // src/infra/database.ts é a própria conexão: ele PRECISA importar o driver.
+      from: { path: "^src/(?!infra/repositorios/)", pathNot: "^src/infra/database\\.ts$" },
+      to: { path: "^src/infra/database|^node_modules/(better-sqlite3|@prisma|\\.prisma)" },
     },
   ],
   options: {

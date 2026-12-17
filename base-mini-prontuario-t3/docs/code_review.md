@@ -11,9 +11,12 @@ justificativas da sessão que escreveu o código).
 2. **Invariantes** — algum item do INVARIANTES.md foi tocado?
    Se sim, para tudo e discute. Não existe "só desta vez".
 3. **Fronteiras** — regra de negócio vazou para controller/rota?
-   SQL fora de service/repository? `res` dentro de service?
+   Acesso a dados fora de `infra/repositorios/`? `req`/`res` ou
+   pacote npm dentro de `domain/`/`application/`? Caso de uso com
+   mais de um método público?
 4. **Erros** — algum `res.status().json({error})` manual fora do
-   errorHandler? Erro engolido em catch vazio?
+   `tratarErroGlobal`? Erro de domínio sem linha no `mapaDeErros`?
+   Erro engolido em catch vazio?
 5. **Segurança da semana** — SQL parametrizado? Senha sempre
    hasheada antes de tocar o banco? Nada sensível no payload do
    JWT? Segredo fora do código?
